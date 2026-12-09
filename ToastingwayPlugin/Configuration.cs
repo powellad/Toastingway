@@ -17,6 +17,8 @@ public class Configuration : IPluginConfiguration
 
     public bool ShowCrystals { get; set; } = true;
 
+    public bool ShowCommendations { get; set; } = true;
+
     public QuestToastPosition ToastPosition { get; set; } = QuestToastPosition.Centre;
 
     public NotifierProvider NotifierProvider { get; set; } = NotifierProvider.InGame;
@@ -75,6 +77,7 @@ public class Configuration : IPluginConfiguration
         this.ShowInventory = this.CategoryRules[ToastCategory.Inventory].Enabled;
         this.ShowCurrency = this.CategoryRules[ToastCategory.Currency].Enabled;
         this.ShowCrystals = this.CategoryRules[ToastCategory.Crystals].Enabled;
+        this.ShowCommendations = this.CategoryRules[ToastCategory.Commendation].Enabled;
 
         if (changed)
         {
@@ -114,6 +117,9 @@ public class Configuration : IPluginConfiguration
             case ToastCategory.Crystals:
                 this.ShowCrystals = enabled;
                 break;
+            case ToastCategory.Commendation:
+                this.ShowCommendations = enabled;
+                break;
         }
     }
 
@@ -129,6 +135,7 @@ public class Configuration : IPluginConfiguration
             ToastCategory.Inventory => this.ShowInventory,
             ToastCategory.Currency => this.ShowCurrency,
             ToastCategory.Crystals => this.ShowCrystals,
+            ToastCategory.Commendation => this.ShowCommendations,
             _ => true,
         };
     }

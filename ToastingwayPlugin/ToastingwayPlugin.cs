@@ -28,6 +28,7 @@ public sealed class ToastingwayPlugin : IDalamudPlugin
         Service.Configuration.NormalizeAndMigrate();
 
         Service.ItemManager = new ItemManager();
+        Service.CommendationTracker = new CommendationTracker();
         Service.CardToastManager = new CardToastManager();
         Service.AnchorOverlayRenderer = new AnchorOverlayRenderer();
         Service.ToastFilterManager = new ToastFilterManager();
@@ -49,12 +50,19 @@ public sealed class ToastingwayPlugin : IDalamudPlugin
 
         Service.GameInventory.InventoryChanged += Service.ItemManager.OnInventoryChanged;
         Service.Framework.Update += Service.ItemManager.OnFrameworkUpdate;
+        Service.Framework.Update += Service.CommendationTracker.OnFrameworkUpdate;
         Service.ClientState.Login += Service.ItemManager.OnLogin;
+        Service.ClientState.Login += Service.CommendationTracker.OnLogin;
         Service.ClientState.Logout += Service.ItemManager.OnLogout;
+        Service.ClientState.Logout += Service.CommendationTracker.OnLogout;
 
         if (Service.ClientState.IsLoggedIn)
         {
-            Service.Framework.RunOnFrameworkThread(Service.ItemManager.InitializeIfLoggedIn);
+            Service.Framework.RunOnFrameworkThread(() =>
+            {
+                Service.ItemManager.InitializeIfLoggedIn();
+                Service.CommendationTracker.InitializeIfLoggedIn();
+            });
         }
     }
 
@@ -71,8 +79,11 @@ public sealed class ToastingwayPlugin : IDalamudPlugin
 
         Service.GameInventory.InventoryChanged -= Service.ItemManager.OnInventoryChanged;
         Service.Framework.Update -= Service.ItemManager.OnFrameworkUpdate;
+        Service.Framework.Update -= Service.CommendationTracker.OnFrameworkUpdate;
         Service.ClientState.Login -= Service.ItemManager.OnLogin;
+        Service.ClientState.Login -= Service.CommendationTracker.OnLogin;
         Service.ClientState.Logout -= Service.ItemManager.OnLogout;
+        Service.ClientState.Logout -= Service.CommendationTracker.OnLogout;
     }
 
     private void OnCommand(string command, string args)

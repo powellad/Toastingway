@@ -41,6 +41,9 @@ public sealed class Service
 
     [PluginService]
     internal static ICondition Condition { get; set; }
+
+    [PluginService]
+    internal static IPlayerState PlayerState { get; set; }
     
     // Internal
     internal static Configuration Configuration { get; set; }
@@ -54,4 +57,6 @@ public sealed class Service
     internal static AnchorOverlayRenderer AnchorOverlayRenderer { get; set; }
 
     internal static ToastFilterManager ToastFilterManager { get; set; }
+
+    internal static CommendationTracker CommendationTracker { get; set; }
 }

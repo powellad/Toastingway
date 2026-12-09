@@ -21,9 +21,9 @@ public abstract class Notifier
         Service.PluginLog.Verbose(
             $"Wanting to show item ID: {payload.BaseItemId}, quantity: {payload.Quantity}, HQ: {payload.IsHq}.");
 
-        if (payload.BaseItemId == 0 && payload.ItemId == 0)
+        if (string.IsNullOrWhiteSpace(payload.Title))
         {
-            Service.PluginLog.Information("Skipping toast. Invalid item ID given.");
+            Service.PluginLog.Information("Skipping toast. Empty title given.");
             return;
         }
 

@@ -191,6 +191,7 @@ public sealed class CardToastManager
             CreateSample(ToastCategory.Crystals, 2, "Fire Shard", "Crystals", 48, false, 1, 20001),
             CreateSample(ToastCategory.Inventory, 5333, "High-Quality Ingot", "High-Quality Item", 3, true, 2, 20801),
             CreateSample(ToastCategory.Inventory, 44000, "Rare Artifact Coffer", "Item Received", 1, false, 3, 26509),
+            new ToastPayload(ToastCategory.Commendation, 0, 0, 2802, "Player Commendation", "Commendation", 1, false, false, 1),
         ];
     }
 

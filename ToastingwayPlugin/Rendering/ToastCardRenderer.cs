@@ -74,9 +74,9 @@ public static class ToastCardRenderer
             var borderBoostColor = Vector4.Lerp(accentColor, Vector4.One, pulseBoost * 0.45f);
 
             // Outer glow
-            if (payload.Rarity >= 2 || card.PulseTimer > 0f)
+            if (payload.Rarity >= 2 || payload.Category == ToastCategory.Commendation || card.PulseTimer > 0f)
             {
-                var glowAlpha = payload.Rarity >= 2 ? 0.16f : 0f;
+                var glowAlpha = (payload.Rarity >= 2 || payload.Category == ToastCategory.Commendation) ? 0.16f : 0f;
                 glowAlpha = MathF.Max(glowAlpha, pulseBoost * 0.28f);
 
                 if (glowAlpha > 0.005f)
@@ -188,7 +188,7 @@ public static class ToastCardRenderer
             var showQty = card.Quantity > 1 || payload.Category == ToastCategory.Currency;
             if (showQty)
             {
-                var qtyText = payload.Category == ToastCategory.Currency
+                var qtyText = payload.Category is ToastCategory.Currency or ToastCategory.Commendation
                     ? $"+{card.Quantity:N0}"
                     : $"×{card.Quantity:N0}";
                 var qtySize = MeasureText(qtyText, titleFontSize, baseFontSize);
@@ -292,6 +292,7 @@ public static class ToastCardRenderer
         {
             ToastCategory.Currency => new Vector4(0.88f, 0.73f, 0.34f, 1f),
             ToastCategory.Crystals => new Vector4(0.40f, 0.80f, 0.95f, 1f),
+            ToastCategory.Commendation => new Vector4(0.95f, 0.68f, 0.28f, 1f),
             _ => new Vector4(0.68f, 0.58f, 0.38f, 0.95f),
         };
     }

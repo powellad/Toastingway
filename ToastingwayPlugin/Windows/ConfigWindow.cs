@@ -64,6 +64,13 @@ public class ConfigWindow : Window, IDisposable
             configuration.Save();
         }
 
+        var showCommendations = configuration.IsCategoryEnabled(ToastCategory.Commendation);
+        if (ImGui.Checkbox("Show toasts for player commendations", ref showCommendations))
+        {
+            configuration.SetCategoryEnabled(ToastCategory.Commendation, showCommendations);
+            configuration.Save();
+        }
+
         ImGui.Separator();
 
         var providerNames = Providers.Select(v => ProviderTitles[v]).ToList();
