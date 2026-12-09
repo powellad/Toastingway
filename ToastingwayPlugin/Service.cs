@@ -2,6 +2,8 @@ using Dalamud.IoC;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 
+using Toastingway.Rendering;
+
 namespace Toastingway;
 
 #pragma warning disable CS8618 // Non-nullable field must contain a non-null value when exiting constructor. Consider declaring as nullable.
@@ -33,6 +35,12 @@ public sealed class Service
     
     [PluginService]
     public static INotificationManager NotificationManager { get; set; }
+
+    [PluginService]
+    internal static ITextureProvider TextureProvider { get; set; }
+
+    [PluginService]
+    internal static ICondition Condition { get; set; }
     
     // Internal
     internal static Configuration Configuration { get; set; }
@@ -40,4 +48,8 @@ public sealed class Service
     internal static NotifierManager NotifierManager { get; set; }
     
     internal static ItemManager ItemManager { get; set; }
+
+    internal static CardToastManager CardToastManager { get; set; }
+
+    internal static AnchorOverlayRenderer AnchorOverlayRenderer { get; set; }
 }

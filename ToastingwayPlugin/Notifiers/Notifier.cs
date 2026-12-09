@@ -1,71 +1,36 @@
-using System.IO;
-
-using Lumina.Excel.Sheets;
-
 using Toastingway.Models;
 
 namespace Toastingway;
 
 public abstract class Notifier
 {
-    protected Item LuminaItem { get; set; }
-    
-    protected ItemNotification? ItemNotification { get; set; }
+    protected ToastPayload? Payload { get; set; }
 
-    // Won't be null if it hits this part.
-    protected string QuantityString => ItemNotification!.Quantity > 1 ? $" ({ItemNotification.Quantity:N0})" : string.Empty;
-    
-    // Won't be null if it hits this part.
-    protected string HqString => ItemNotification!.Item.IsHq ? " (HQ)" : string.Empty;
-    
-    protected string ToastMessage => $"{LuminaItem.Name}{HqString}{QuantityString}";
-    
-    protected ushort Icon => this.LuminaItem.Icon;
+    protected string QuantityString => this.Payload!.Quantity > 1 ? $" ({this.Payload.Quantity:N0})" : string.Empty;
 
-    private void SetLuminaItem(GameInventoryItem item)
-    {
-        // Check item ID. Generally will fail if item is HQ or collectible.
-        var isFound = Service.DataManager.GetExcelSheet<Item>().TryGetRow(item.ItemId, out var excelItem);
+    protected string HqString => this.Payload!.IsHq ? " (HQ)" : string.Empty;
 
-        if (isFound)
-        {
-            this.LuminaItem = excelItem;
-            return;
-        }
+    protected string ToastMessage => $"{this.Payload!.Title}{this.HqString}{this.QuantityString}";
 
-        Service.PluginLog.Debug($"Couldn't find item: {item.ItemId}. Searching for base item instead.");
+    protected ushort Icon => (ushort)this.Payload!.IconId;
 
-        // Try the base item ID instead.
-        var isBaseFound = Service.DataManager.GetExcelSheet<Item>().TryGetRow(item.BaseItemId, out var baseItem);
-
-        if (isBaseFound)
-        {
-            this.LuminaItem = baseItem;
-            return;
-        }
-
-        Service.PluginLog.Debug($"Couldn't find base item: {item.ItemId}.");
-        throw new InvalidDataException($"Couldn't find base item: {item.ItemId}.");
-    }
-    
     protected abstract void ShowNotification();
 
-    public void ShowItem(ItemNotification itemNotification)
+    public void ShowToast(ToastPayload payload)
     {
         Service.PluginLog.Verbose(
-            $"Wanting to show item ID: {itemNotification.Item}, quantity: {itemNotification.Quantity}, HQ: {itemNotification.Item.IsHq}.");
+            $"Wanting to show item ID: {payload.BaseItemId}, quantity: {payload.Quantity}, HQ: {payload.IsHq}.");
 
-        if (itemNotification.Item.ItemId == 0)
+        if (payload.BaseItemId == 0 && payload.ItemId == 0)
         {
-            Service.PluginLog.Information($"Skipping toast. Invalid item ID given: {itemNotification.Item}.");
+            Service.PluginLog.Information("Skipping toast. Invalid item ID given.");
             return;
         }
 
-        SetLuminaItem(itemNotification.Item);
-        this.ItemNotification = itemNotification;
+        this.Payload = payload;
 
         Service.PluginLog.Verbose($"Showing: {this.ToastMessage}");
-        
+
         this.ShowNotification();
     }
 }

@@ -6,22 +6,26 @@ namespace Toastingway;
 public class NotifierManager
 {
     private DalamudToastNotifier DalamudToastNotifier { get; init; } = new();
-    
+
     private InGameToastNotifier InGameToastNotifier { get; init; } = new();
 
-    public void RequestShowItem(ItemNotification itemNotification)
+    public void RequestShowToast(ToastPayload payload)
     {
         switch (Service.Configuration.NotifierProvider)
         {
             case NotifierProvider.InGame:
-                this.InGameToastNotifier.ShowItem(itemNotification);
+                this.InGameToastNotifier.ShowToast(payload);
                 return;
-            
+
             case NotifierProvider.DalamudDefault:
-                this.DalamudToastNotifier.ShowItem(itemNotification);
+                this.DalamudToastNotifier.ShowToast(payload);
                 return;
+
+            case NotifierProvider.Card:
+                Service.CardToastManager.Enqueue(payload);
+                return;
+
             default:
-                // Shouldn't happen.
                 return;
         }
     }

@@ -1,210 +1,173 @@
 using Dalamud.Game.Inventory.InventoryEventArgTypes;
+using Dalamud.Plugin.Services;
 
+using Lumina.Excel.Sheets;
+
+using Toastingway.Enums;
 using Toastingway.Models;
 
 namespace Toastingway;
 
 public class ItemManager
 {
-    private readonly Dictionary<GameInventoryItem, uint> inMemoryCounts = new(comparer: new SimpleGameInventoryItemComparer());
+    private readonly record struct ItemSnapshotKey(
+        ToastCategory Category,
+        uint BaseItemId,
+        bool IsHq,
+        bool IsCollectable);
 
-    private readonly IReadOnlyList<GameInventoryType> bagInventoryTypes =
+    private static readonly (GameInventoryType Type, ToastCategory Category)[] MonitoredInventories =
     [
-        GameInventoryType.Inventory1, GameInventoryType.Inventory2, GameInventoryType.Inventory3,
-        GameInventoryType.Inventory4
+        (GameInventoryType.Inventory1, ToastCategory.Inventory),
+        (GameInventoryType.Inventory2, ToastCategory.Inventory),
+        (GameInventoryType.Inventory3, ToastCategory.Inventory),
+        (GameInventoryType.Inventory4, ToastCategory.Inventory),
+        (GameInventoryType.Currency, ToastCategory.Currency),
+        (GameInventoryType.Crystals, ToastCategory.Crystals),
     ];
 
-    private readonly IReadOnlyList<GameInventoryType> allInventoryTypes =
-    [
-        GameInventoryType.Crystals, GameInventoryType.Currency, GameInventoryType.Inventory1,
-        GameInventoryType.Inventory2, GameInventoryType.Inventory3, GameInventoryType.Inventory4
-    ];
+    private Dictionary<ItemSnapshotKey, long> previousTotals = [];
+    private bool isBaselineReady;
+    private bool isDirty;
+    private float loginWarmupSeconds;
 
-    private bool IsPlayerInventory(GameInventoryType type)
+    public void OnInventoryChanged(IReadOnlyCollection<InventoryEventArgs> events)
     {
-        return this.bagInventoryTypes.Contains(type);
+        this.isDirty = true;
     }
 
-    private void SetBagInventory(GameInventoryType bag)
+    public void OnLogin()
     {
-        var items = Service.GameInventory.GetInventoryItems(bag);
+        this.previousTotals.Clear();
+        this.isBaselineReady = false;
+        this.loginWarmupSeconds = 1.5f;
+        this.isDirty = true;
+    }
 
-        Service.PluginLog.Debug($"SetBagInventory: Processing bag: {bag}.");
-        foreach (var item in items)
+    public void OnLogout(int type, int code)
+    {
+        this.previousTotals.Clear();
+        this.isBaselineReady = false;
+        this.isDirty = false;
+        this.loginWarmupSeconds = 0f;
+    }
+
+    public void InitializeIfLoggedIn()
+    {
+        this.TakeSnapshot(emitToasts: false);
+        this.isBaselineReady = true;
+        this.isDirty = false;
+        this.loginWarmupSeconds = 0f;
+    }
+
+    public void OnFrameworkUpdate(IFramework framework)
+    {
+        if (!Service.ClientState.IsLoggedIn)
         {
-            Service.PluginLog.Debug(
-                $"SetBagInventory: Adding item:Item {item.ItemId}, HQ: {item.IsHq}, Quantity: {item.Quantity}");
-            this.UpdateCount(item, false);
+            return;
         }
-    }
 
-    private void SetInventoryCounts()
-    {
-        foreach (var type in this.allInventoryTypes)
+        if (this.loginWarmupSeconds > 0f)
         {
-            SetBagInventory(type);
-        }
-    }
-
-    private void UpdateCount(GameInventoryItem item, bool replace)
-    {
-        var quantity = (uint)item.Quantity;
-
-        Service.PluginLog.Verbose(
-            this.inMemoryCounts.ContainsKey(item)
-                ? $"UpdateCount: Dictionary contains Item: {item}"
-                : $"UpdateCount: Dictionary does NOT contain: {item}");
-
-        if (!this.inMemoryCounts.TryAdd(item, quantity))
-        {
-            if (!replace)
+            this.loginWarmupSeconds -= (float)framework.UpdateDelta.TotalSeconds;
+            if (this.isDirty || !this.isBaselineReady)
             {
-                Service.PluginLog.Debug(
-                    $"UpdateCount: Adding to existing item count. Item {item}");
-                this.inMemoryCounts[item] += quantity;
+                this.TakeSnapshot(emitToasts: false);
+                this.isBaselineReady = true;
+                this.isDirty = false;
             }
-            else
+
+            return;
+        }
+
+        if (!this.isBaselineReady)
+        {
+            this.TakeSnapshot(emitToasts: false);
+            this.isBaselineReady = true;
+            this.isDirty = false;
+            return;
+        }
+
+        if (this.isDirty)
+        {
+            this.isDirty = false;
+            this.TakeSnapshot(emitToasts: true);
+        }
+    }
+
+    private void TakeSnapshot(bool emitToasts)
+    {
+        var newTotals = new Dictionary<ItemSnapshotKey, long>();
+        var representativeIds = emitToasts ? new Dictionary<ItemSnapshotKey, uint>() : null;
+
+        foreach (var (inventoryType, category) in MonitoredInventories)
+        {
+            var items = Service.GameInventory.GetInventoryItems(inventoryType);
+            foreach (var item in items)
             {
-                Service.PluginLog.Debug(
-                    $"UpdateCount: Replacing existing item count. Item {item}");
-                this.inMemoryCounts[item] = quantity;
-            }
-        }
-        else
-        {
-            Service.PluginLog.Debug(
-                $"UpdateCount: Added new item: {item}");
-        }
-    }
+                if (item.IsEmpty || item.BaseItemId == 0 || item.Quantity <= 0)
+                {
+                    continue;
+                }
 
-    private bool ShouldProcess(GameInventoryType inventory)
-    {
-        return this.allInventoryTypes.Contains(inventory);
-    }
-
-    private bool ShouldShow(GameInventoryType inventory)
-    {
-        return this.ShouldShowInventory(inventory) ||
-               this.ShouldShowCurrency(inventory) ||
-               this.ShouldShowCrystals(inventory);
-    }
-
-    private bool ShouldShowInventory(GameInventoryType incomingType)
-    {
-        return Service.Configuration.ShowInventory && this.IsPlayerInventory(incomingType);
-    }
-
-    private bool ShouldShowCurrency(GameInventoryType incomingType)
-    {
-        return Service.Configuration.ShowCurrency && incomingType == GameInventoryType.Currency;
-    }
-
-    private bool ShouldShowCrystals(GameInventoryType incomingType)
-    {
-        return Service.Configuration.ShowCrystals && incomingType == GameInventoryType.Crystals;
-    }
-
-    public void OnItemRemoved(InventoryItemRemovedArgs data)
-    {
-        var item = data.Item;
-
-        if (!this.ShouldProcess(data.Inventory) || !this.IsPlayerInventory(data.Inventory))
-        {
-            return;
-        }
-
-        // Race condition here when discarding.
-        Service.PluginLog.Verbose(
-            $"OnItemRemoved: Item {item.BaseItemId}, HQ: {item.IsHq}, Quantity: {item.Quantity} into bag {item.ContainerType}: removed from {data.Inventory}");
-        this.inMemoryCounts[item] = 0;
-    }
-
-    public void OnItemMoved(InventoryItemMovedArgs data)
-    {
-        var item = data.Item;
-
-        if (data.TargetInventory == data.SourceInventory ||
-            (this.IsPlayerInventory(data.TargetInventory) && this.IsPlayerInventory(data.SourceInventory)))
-        {
-            return;
-        }
-
-        Service.PluginLog.Verbose(
-            $"OnItemMoved: Item {item.BaseItemId}, HQ: {item.IsHq}, Quantity: {item.Quantity}: moved from {data.SourceInventory} to {data.TargetInventory}");
-        if (this.IsPlayerInventory(data.SourceInventory))
-        {
-            Service.PluginLog.Verbose($"OnItemMoved: Removed count for Item {item.BaseItemId}.");
-            this.inMemoryCounts[item] = 0;
-        }
-        else if (this.IsPlayerInventory(data.TargetInventory))
-        {
-            Service.PluginLog.Verbose($"OnItemMoved: Update count for Item {item.BaseItemId} ({item.Quantity}).");
-            this.inMemoryCounts[item] = (uint)item.Quantity;
-        }
-    }
-
-    public void OnItemAdded(InventoryItemAddedArgs args)
-    {
-        if (!this.ShouldProcess(args.Inventory))
-        {
-            return;
-        }
-
-        if (this.ShouldShow(args.Inventory))
-        {
-            Service.PluginLog.Verbose(
-                $"OnItemAdded: Item {args.Item}");
-
-            this.UpdateCount(args.Item, true);
-
-            this.HandleItemDisplay(args.Item);
-        }
-    }
-
-    public void OnItemChanged(IReadOnlyCollection<InventoryEventArgs> events)
-    {
-        foreach (var item in events)
-        {
-            this.OnItemChanged(item);
-        }
-    }
-
-    public void OnItemChanged(InventoryEventArgs args)
-    {
-        if (!this.ShouldProcess(args.Item.ContainerType))
-        {
-            return;
-        }
-
-        if (this.ShouldShow(args.Item.ContainerType) && args.Type == GameInventoryEvent.Changed)
-        {
-            Service.PluginLog.Verbose(
-                $"OnItemChanged: Item {args.Item.BaseItemId}, HQ: {args.Item.IsHq}, changed by {args.Item.Quantity} into bag {args.Item.ContainerType}");
-
-            var currentCount = this.inMemoryCounts.GetValueOrDefault(args.Item);
-            this.UpdateCount(args.Item, true);
-
-            var difference = args.Item.Quantity - (int)currentCount;
-
-            Service.PluginLog.Verbose(
-                $"OnItemChanged: Quantity change: Current: {currentCount}, HQ: {args.Item.IsHq}, New: {args.Item.Quantity}");
-            if (difference > 0) // Means something has been gained, so show the toast.
-            {
-                this.HandleItemDisplay(args.Item);
+                var key = new ItemSnapshotKey(category, item.BaseItemId, item.IsHq, item.IsCollectable);
+                newTotals[key] = newTotals.GetValueOrDefault(key) + item.Quantity;
+                representativeIds?.TryAdd(key, item.ItemId);
             }
         }
-    }
 
-    private void HandleItemDisplay(GameInventoryItem item)
-    {
-        var quantity = this.inMemoryCounts.GetValueOrDefault(item);
+        if (emitToasts)
+        {
+            var itemSheet = Service.DataManager.GetExcelSheet<Item>();
+            foreach (var (key, newQty) in newTotals)
+            {
+                var delta = newQty - this.previousTotals.GetValueOrDefault(key);
+                if (delta <= 0 || !Service.Configuration.IsCategoryEnabled(key.Category))
+                {
+                    continue;
+                }
 
-        var request = new ItemNotification(item, quantity);
-        Service.NotifierManager.RequestShowItem(request);
-    }
+                if (!itemSheet.TryGetRow(key.BaseItemId, out var excelItem))
+                {
+                    Service.PluginLog.Debug($"Couldn't find Lumina item row for base item {key.BaseItemId}.");
+                    continue;
+                }
 
-    public void Init()
-    {
-        this.SetInventoryCounts();
+                var title = excelItem.Name.ExtractText();
+                if (string.IsNullOrWhiteSpace(title))
+                {
+                    title = $"Item #{key.BaseItemId}";
+                }
+
+                var subtitle = key.Category switch
+                {
+                    ToastCategory.Currency => "Currency",
+                    ToastCategory.Crystals => "Crystals",
+                    _ => key.IsHq
+                        ? "High-Quality Item"
+                        : key.IsCollectable
+                            ? "Collectable Item"
+                            : "Item Received",
+                };
+
+                var repItemId = representativeIds!.GetValueOrDefault(key, key.BaseItemId);
+                var clampedQty = (uint)Math.Min(delta, uint.MaxValue);
+                var payload = new ToastPayload(
+                    key.Category,
+                    repItemId,
+                    key.BaseItemId,
+                    excelItem.Icon,
+                    title,
+                    subtitle,
+                    clampedQty,
+                    key.IsHq,
+                    key.IsCollectable,
+                    excelItem.Rarity);
+
+                Service.NotifierManager.RequestShowToast(payload);
+            }
+        }
+
+        this.previousTotals = newTotals;
     }
 }

@@ -1,28 +1,35 @@
-using System.Numerics;
-
+using Dalamud.Bindings.ImGui;
 using Dalamud.Game.Gui.Toast;
 using Dalamud.Interface.Windowing;
-using Dalamud.Bindings.ImGui;
 
 using Toastingway.Enums;
+using Toastingway.Models;
 
 namespace Toastingway.Windows;
 
 public class ConfigWindow : Window, IDisposable
 {
-    private readonly Dictionary<NotifierProvider, string> providerTitles = new()
+    private static readonly NotifierProvider[] Providers = Enum.GetValues<NotifierProvider>();
+    private static readonly GrowthDirection[] GrowthDirections = Enum.GetValues<GrowthDirection>();
+    private static readonly ClickThroughMode[] ClickThroughModes = Enum.GetValues<ClickThroughMode>();
+
+    private static readonly Dictionary<NotifierProvider, string> ProviderTitles = new()
     {
         { NotifierProvider.InGame, "FFXIV" },
-        { NotifierProvider.DalamudDefault, "Dalamud" }
+        { NotifierProvider.DalamudDefault, "Dalamud" },
+        { NotifierProvider.Card, "Card" },
+    };
+
+    private static readonly Dictionary<ClickThroughMode, string> ClickThroughTitles = new()
+    {
+        { ClickThroughMode.InCombat, "In Combat" },
+        { ClickThroughMode.Never, "Never" },
+        { ClickThroughMode.Always, "Always" },
     };
 
     public ConfigWindow() : base("Toastingway Config")
     {
-        this.Flags = ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoScrollbar |
-                     ImGuiWindowFlags.NoScrollWithMouse;
-
-        this.Size = new Vector2(330, 170);
-        this.SizeCondition = ImGuiCond.Always;
+        this.Flags = ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse;
     }
 
     public void Dispose()
@@ -30,41 +37,38 @@ public class ConfigWindow : Window, IDisposable
         GC.SuppressFinalize(this);
     }
 
-    public override void PreDraw()
-    {
-    }
-
     public override void Draw()
     {
         var configuration = Service.Configuration;
-        var showInventory = configuration.ShowInventory;
+
+        var showInventory = configuration.IsCategoryEnabled(ToastCategory.Inventory);
         if (ImGui.Checkbox("Show toasts for new inventory items", ref showInventory))
         {
-            configuration.ShowInventory = showInventory;
+            configuration.SetCategoryEnabled(ToastCategory.Inventory, showInventory);
             configuration.Save();
         }
 
-        var showCurrency = configuration.ShowCurrency;
+        var showCurrency = configuration.IsCategoryEnabled(ToastCategory.Currency);
         if (ImGui.Checkbox("Show toasts for new currency", ref showCurrency))
         {
-            configuration.ShowCurrency = showCurrency;
+            configuration.SetCategoryEnabled(ToastCategory.Currency, showCurrency);
             configuration.Save();
         }
 
-        var showCrystals = configuration.ShowCrystals;
+        var showCrystals = configuration.IsCategoryEnabled(ToastCategory.Crystals);
         if (ImGui.Checkbox("Show toasts for new crystals", ref showCrystals))
         {
-            configuration.ShowCrystals = showCrystals;
+            configuration.SetCategoryEnabled(ToastCategory.Crystals, showCrystals);
             configuration.Save();
         }
 
         ImGui.Separator();
 
-        var selectedProvider = (int)configuration.NotifierProvider;
-        var notifierNames = Enum.GetValues<NotifierProvider>().Select(v => this.providerTitles[v]).ToList();
-        if (ImGui.Combo("Toast provider", ref selectedProvider, notifierNames, notifierNames.Count))
+        var providerNames = Providers.Select(v => ProviderTitles[v]).ToList();
+        var selectedProvider = Math.Max(0, Array.IndexOf(Providers, configuration.NotifierProvider));
+        if (ImGui.Combo("Toast provider", ref selectedProvider, providerNames, providerNames.Count))
         {
-            configuration.NotifierProvider = (NotifierProvider)selectedProvider;
+            configuration.NotifierProvider = Providers[selectedProvider];
             configuration.Save();
         }
 
@@ -76,6 +80,56 @@ public class ConfigWindow : Window, IDisposable
             {
                 configuration.ToastPosition = (QuestToastPosition)selectedPosition;
                 configuration.Save();
+            }
+        }
+        else if (configuration.NotifierProvider == NotifierProvider.Card)
+        {
+            var anchor = configuration.Anchor;
+
+            var growthNames = GrowthDirections.Select(v => v.ToString()).ToList();
+            var selectedGrowth = Math.Max(0, Array.IndexOf(GrowthDirections, anchor.Growth));
+            if (ImGui.Combo("Growth direction", ref selectedGrowth, growthNames, growthNames.Count))
+            {
+                anchor.Growth = GrowthDirections[selectedGrowth];
+                configuration.Save();
+            }
+
+            var showSheenAndGlow = anchor.ShowSheenAndGlow;
+            if (ImGui.Checkbox("Show sheen & rarity glow", ref showSheenAndGlow))
+            {
+                anchor.ShowSheenAndGlow = showSheenAndGlow;
+                configuration.Save();
+            }
+
+            var clickThroughNames = ClickThroughModes.Select(v => ClickThroughTitles[v]).ToList();
+            var selectedClickThrough = Math.Max(0, Array.IndexOf(ClickThroughModes, configuration.ClickThrough));
+            if (ImGui.Combo("Click-through", ref selectedClickThrough, clickThroughNames, clickThroughNames.Count))
+            {
+                configuration.ClickThrough = ClickThroughModes[selectedClickThrough];
+                configuration.Save();
+            }
+
+            ImGui.Spacing();
+
+            var anchorBtnLabel = Service.AnchorOverlayRenderer.IsUnlocked ? "Lock Anchor" : "Unlock Anchor";
+            if (ImGui.Button(anchorBtnLabel))
+            {
+                Service.AnchorOverlayRenderer.IsUnlocked = !Service.AnchorOverlayRenderer.IsUnlocked;
+            }
+
+            ImGui.SameLine();
+
+            if (ImGui.Button("Test Toast"))
+            {
+                Service.CardToastManager.SpawnTestToasts();
+            }
+        }
+        else if (configuration.NotifierProvider == NotifierProvider.DalamudDefault)
+        {
+            if (ImGui.Button("Test Toast"))
+            {
+                Service.NotifierManager.RequestShowToast(
+                    new ToastPayload(ToastCategory.Inventory, 1, 1, 65002, "Gil", "Currency", 1250, false, false, 1));
             }
         }
     }
