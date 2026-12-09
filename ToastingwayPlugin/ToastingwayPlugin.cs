@@ -45,6 +45,11 @@ public sealed class ToastingwayPlugin : IDalamudPlugin
         Service.GameInventory.ItemRemovedExplicit += Service.ItemManager.OnItemRemoved;
 
         Service.ClientState.Login += OnLogin;
+
+        if (Service.ClientState.IsLoggedIn)
+        {
+            Service.Framework.RunOnFrameworkThread(OnLogin);
+        }
     }
 
     public void Dispose()
@@ -61,14 +66,9 @@ public sealed class ToastingwayPlugin : IDalamudPlugin
         Service.PluginInterface.UiBuilder.OpenMainUi -= this.ToggleConfigUi;
 
         Service.GameInventory.ItemAddedExplicit -= Service.ItemManager.OnItemAdded;
-        Service.GameInventory.ItemChangedExplicit -= Service.ItemManager.OnItemChanged;
+        Service.GameInventory.InventoryChanged -= Service.ItemManager.OnItemChanged;
         Service.GameInventory.ItemMovedExplicit -= Service.ItemManager.OnItemMoved;
         Service.GameInventory.ItemRemovedExplicit -= Service.ItemManager.OnItemRemoved;
-
-        if (Service.ClientState.IsLoggedIn)
-        {
-            Service.Framework.RunOnFrameworkThread(OnLogin);
-        }
 
         Service.ClientState.Login -= OnLogin;
     }

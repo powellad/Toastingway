@@ -10,6 +10,6 @@ public class SimpleGameInventoryItemComparer : IEqualityComparer<GameInventoryIt
 
     public int GetHashCode(GameInventoryItem obj)
     {
-        return 17 * (int)obj.ItemId * (int)obj.BaseItemId;
+        return HashCode.Combine(obj.ItemId, obj.BaseItemId);
     }
 }
