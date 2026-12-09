@@ -5,7 +5,6 @@ using Dalamud.Game.Gui.Toast;
 using Dalamud.Interface.Windowing;
 
 using Toastingway.Enums;
-using Toastingway.Models;
 
 namespace Toastingway.Windows;
 
@@ -95,8 +94,7 @@ public class ConfigWindow : Window, IDisposable
 
             if (ImGui.Button("Test Toast"))
             {
-                Service.NotifierManager.RequestShowToast(
-                    new ToastPayload(ToastCategory.Inventory, 1, 1, 65002, "Gil", "Currency", 1250, false, false, 1));
+                Service.NotifierManager.SpawnTestToasts();
             }
         }
         else if (configuration.NotifierProvider == NotifierProvider.Card)
@@ -187,7 +185,7 @@ public class ConfigWindow : Window, IDisposable
 
             if (ImGui.Button("Test Toast"))
             {
-                Service.CardToastManager.SpawnTestToasts();
+                Service.NotifierManager.SpawnTestToasts();
             }
         }
         else if (configuration.NotifierProvider == NotifierProvider.DalamudDefault)
@@ -196,8 +194,7 @@ public class ConfigWindow : Window, IDisposable
 
             if (ImGui.Button("Test Toast"))
             {
-                Service.NotifierManager.RequestShowToast(
-                    new ToastPayload(ToastCategory.Inventory, 1, 1, 65002, "Gil", "Currency", 1250, false, false, 1));
+                Service.NotifierManager.SpawnTestToasts();
             }
         }
     }

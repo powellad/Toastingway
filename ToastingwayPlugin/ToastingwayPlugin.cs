@@ -4,8 +4,6 @@ using Dalamud.Game.Command;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
 
-using Toastingway.Enums;
-using Toastingway.Models;
 using Toastingway.Rendering;
 using Toastingway.Windows;
 
@@ -103,16 +101,7 @@ public sealed class ToastingwayPlugin : IDalamudPlugin
                 break;
 
             case "test":
-                if (Service.Configuration.NotifierProvider == NotifierProvider.Card)
-                {
-                    Service.CardToastManager.SpawnTestToasts();
-                }
-                else
-                {
-                    Service.NotifierManager.RequestShowToast(
-                        new ToastPayload(ToastCategory.Inventory, 1, 1, 65002, "Gil", "Currency", 1250, false, false, 1));
-                }
-
+                Service.NotifierManager.SpawnTestToasts();
                 break;
 
             case "resetanchor":

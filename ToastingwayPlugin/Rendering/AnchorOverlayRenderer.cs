@@ -66,7 +66,7 @@ public sealed class AnchorOverlayRenderer
 
             if (ImGui.SmallButton("Test"))
             {
-                Service.CardToastManager.SpawnTestToasts();
+                Service.NotifierManager.SpawnTestToasts();
             }
 
             ImGui.SameLine();

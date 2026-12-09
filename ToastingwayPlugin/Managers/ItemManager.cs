@@ -122,7 +122,7 @@ public class ItemManager
             foreach (var (key, newQty) in newTotals)
             {
                 var delta = newQty - this.previousTotals.GetValueOrDefault(key);
-                if (delta <= 0 || !Service.Configuration.IsCategoryEnabled(key.Category))
+                if (delta <= 0)
                 {
                     continue;
                 }

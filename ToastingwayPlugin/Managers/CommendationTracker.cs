@@ -68,7 +68,7 @@ public sealed class CommendationTracker
         var delta = current - this.previousCommendations;
         this.previousCommendations = current;
 
-        if (delta > 0 && Service.Configuration.IsCategoryEnabled(ToastCategory.Commendation))
+        if (delta > 0)
         {
             var payload = new ToastPayload(
                 ToastCategory.Commendation,

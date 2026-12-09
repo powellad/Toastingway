@@ -6,7 +6,6 @@ public sealed class ToastFilterManager
 {
     public bool ShouldAllow(ToastPayload payload)
     {
-        _ = payload;
-        return true;
+        return Service.Configuration.IsCategoryEnabled(payload.Category);
     }
 }
