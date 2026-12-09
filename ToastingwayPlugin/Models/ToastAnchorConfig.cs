@@ -24,6 +24,4 @@ public class ToastAnchorConfig
     public float HoldSeconds { get; set; } = 4.0f;
 
     public float FadeOutSeconds { get; set; } = 0.45f;
-
-    public bool ShowSheenAndGlow { get; set; } = true;
 }

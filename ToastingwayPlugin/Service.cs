@@ -52,4 +52,6 @@ public sealed class Service
     internal static CardToastManager CardToastManager { get; set; }
 
     internal static AnchorOverlayRenderer AnchorOverlayRenderer { get; set; }
+
+    internal static ToastFilterManager ToastFilterManager { get; set; }
 }

@@ -73,8 +73,8 @@ public static class ToastCardRenderer
             var pulseBoost = MathF.Sin(Math.Clamp(card.PulseTimer, 0f, 1f) * MathF.PI);
             var borderBoostColor = Vector4.Lerp(accentColor, Vector4.One, pulseBoost * 0.45f);
 
-            // 1. Optional outer glow
-            if (anchor.ShowSheenAndGlow && (payload.Rarity >= 2 || card.PulseTimer > 0f))
+            // Outer glow
+            if (payload.Rarity >= 2 || card.PulseTimer > 0f)
             {
                 var glowAlpha = payload.Rarity >= 2 ? 0.16f : 0f;
                 glowAlpha = MathF.Max(glowAlpha, pulseBoost * 0.28f);
@@ -105,7 +105,7 @@ public static class ToastCardRenderer
                 }
             }
 
-            // 2. Classic card backdrop
+            // Backdrop
             var cardRounding = 6f * scale;
             drawList.AddRectFilled(
                 pos,
@@ -134,7 +134,7 @@ public static class ToastCardRenderer
                 ImDrawFlags.RoundCornersAll,
                 1.5f * scale);
 
-            // 3. Icon box
+            // Icon box
             var pad = 6f * scale;
             var baseIconDim = MathF.Max(16f, cardSize.Y - pad * 2f);
             var iconScale = 1f + 0.07f * pulseBoost;
@@ -242,8 +242,8 @@ public static class ToastCardRenderer
 
             drawList.PopClipRect();
 
-            // 6. Optional 2D diagonal sheen sweep
-            if (anchor.ShowSheenAndGlow && card.SheenProgress is >= 0f and <= 1f)
+            // 6. 2D diagonal sheen sweep
+            if (card.SheenProgress is >= 0f and <= 1f)
             {
                 drawList.PushClipRect(pos + Vector2.One, pMax - Vector2.One, true);
 

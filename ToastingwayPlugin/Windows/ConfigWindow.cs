@@ -1,3 +1,5 @@
+using System.Numerics;
+
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.Gui.Toast;
 using Dalamud.Interface.Windowing;
@@ -81,6 +83,14 @@ public class ConfigWindow : Window, IDisposable
                 configuration.ToastPosition = (QuestToastPosition)selectedPosition;
                 configuration.Save();
             }
+
+            ImGui.Spacing();
+
+            if (ImGui.Button("Test Toast"))
+            {
+                Service.NotifierManager.RequestShowToast(
+                    new ToastPayload(ToastCategory.Inventory, 1, 1, 65002, "Gil", "Currency", 1250, false, false, 1));
+            }
         }
         else if (configuration.NotifierProvider == NotifierProvider.Card)
         {
@@ -94,10 +104,36 @@ public class ConfigWindow : Window, IDisposable
                 configuration.Save();
             }
 
-            var showSheenAndGlow = anchor.ShowSheenAndGlow;
-            if (ImGui.Checkbox("Show sheen & rarity glow", ref showSheenAndGlow))
+            var maxActive = anchor.MaxActiveToasts;
+            if (ImGui.SliderInt("Max visible cards", ref maxActive, 1, 15, "%d", ImGuiSliderFlags.AlwaysClamp))
             {
-                anchor.ShowSheenAndGlow = showSheenAndGlow;
+                anchor.MaxActiveToasts = maxActive;
+            }
+
+            if (ImGui.IsItemDeactivatedAfterEdit())
+            {
+                configuration.Save();
+            }
+
+            var holdSeconds = anchor.HoldSeconds;
+            if (ImGui.SliderFloat("Display duration", ref holdSeconds, 1.0f, 15.0f, "%.1fs", ImGuiSliderFlags.AlwaysClamp))
+            {
+                anchor.HoldSeconds = holdSeconds;
+            }
+
+            if (ImGui.IsItemDeactivatedAfterEdit())
+            {
+                configuration.Save();
+            }
+
+            var scale = anchor.Scale;
+            if (ImGui.SliderFloat("Card scale", ref scale, 0.75f, 1.75f, "%.2fx", ImGuiSliderFlags.AlwaysClamp))
+            {
+                anchor.Scale = scale;
+            }
+
+            if (ImGui.IsItemDeactivatedAfterEdit())
+            {
                 configuration.Save();
             }
 
@@ -106,6 +142,20 @@ public class ConfigWindow : Window, IDisposable
             if (ImGui.Combo("Click-through", ref selectedClickThrough, clickThroughNames, clickThroughNames.Count))
             {
                 configuration.ClickThrough = ClickThroughModes[selectedClickThrough];
+                configuration.Save();
+            }
+
+            var pauseOnHover = configuration.PauseOnHover;
+            if (ImGui.Checkbox("Pause timer on hover", ref pauseOnHover))
+            {
+                configuration.PauseOnHover = pauseOnHover;
+                configuration.Save();
+            }
+
+            var rightClickDismiss = configuration.RightClickDismiss;
+            if (ImGui.Checkbox("Right-click to dismiss", ref rightClickDismiss))
+            {
+                configuration.RightClickDismiss = rightClickDismiss;
                 configuration.Save();
             }
 
@@ -119,6 +169,15 @@ public class ConfigWindow : Window, IDisposable
 
             ImGui.SameLine();
 
+            if (ImGui.Button("Reset Anchor"))
+            {
+                anchor.Position = new Vector2(-1f, -1f);
+                configuration.Save();
+                Service.AnchorOverlayRenderer.RequestPositionSync();
+            }
+
+            ImGui.SameLine();
+
             if (ImGui.Button("Test Toast"))
             {
                 Service.CardToastManager.SpawnTestToasts();
@@ -126,6 +185,8 @@ public class ConfigWindow : Window, IDisposable
         }
         else if (configuration.NotifierProvider == NotifierProvider.DalamudDefault)
         {
+            ImGui.Spacing();
+
             if (ImGui.Button("Test Toast"))
             {
                 Service.NotifierManager.RequestShowToast(

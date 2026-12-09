@@ -11,6 +11,11 @@ public class NotifierManager
 
     public void RequestShowToast(ToastPayload payload)
     {
+        if (!Service.ToastFilterManager.ShouldAllow(payload))
+        {
+            return;
+        }
+
         switch (Service.Configuration.NotifierProvider)
         {
             case NotifierProvider.InGame:

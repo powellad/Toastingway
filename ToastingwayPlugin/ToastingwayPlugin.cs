@@ -30,6 +30,7 @@ public sealed class ToastingwayPlugin : IDalamudPlugin
         Service.ItemManager = new ItemManager();
         Service.CardToastManager = new CardToastManager();
         Service.AnchorOverlayRenderer = new AnchorOverlayRenderer();
+        Service.ToastFilterManager = new ToastFilterManager();
         Service.NotifierManager = new NotifierManager();
 
         this.ConfigWindow = new ConfigWindow();

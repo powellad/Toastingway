@@ -31,10 +31,6 @@ public class Configuration : IPluginConfiguration
 
     public bool RightClickDismiss { get; set; } = true;
 
-    public HashSet<uint> WhitelistedItemIds { get; set; } = [];
-
-    public HashSet<uint> BlacklistedItemIds { get; set; } = [];
-
     public void NormalizeAndMigrate()
     {
         var changed = false;
@@ -52,8 +48,6 @@ public class Configuration : IPluginConfiguration
         }
 
         this.CategoryRules ??= [];
-        this.WhitelistedItemIds ??= [];
-        this.BlacklistedItemIds ??= [];
 
         foreach (var category in Enum.GetValues<ToastCategory>())
         {
