@@ -21,6 +21,7 @@ public static class GameInventoryTypeExtensions
             or (>= GameInventoryType.FreeCompanyPage1 and <= GameInventoryType.FreeCompanyCrystals)
             or (>= GameInventoryType.HousingExteriorAppearance and <= GameInventoryType.HousingExteriorStoreroom2)
             or GameInventoryType.HandIn
+            or GameInventoryType.BlockedItems
             or GameInventoryType.MailEdit
             or GameInventoryType.HousingExteriorAppearanceEdit
             or GameInventoryType.HousingInteriorAppearanceEdit;

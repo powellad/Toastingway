@@ -1,3 +1,4 @@
+using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.Inventory.InventoryEventArgTypes;
 using Dalamud.Plugin.Services;
 
@@ -23,6 +24,7 @@ public class ItemManager
         bool IsCollectable);
 
     private const float SettleWindowSeconds = 0.15f;
+    private const float LoginWarmupDuration = 2.0f;
 
     private readonly Dictionary<GainKey, long> pendingGains = [];
     private readonly Dictionary<ItemIdentityKey, long> pendingRemovals = [];
@@ -30,11 +32,11 @@ public class ItemManager
 
     private bool hasPendingEvents;
     private float flushCountdownSeconds;
-    private float loginWarmupSeconds;
+    private float loginWarmupSeconds = LoginWarmupDuration;
 
     public void OnInventoryChanged(IReadOnlyCollection<InventoryEventArgs> events)
     {
-        if (!Service.ClientState.IsLoggedIn || this.loginWarmupSeconds > 0f)
+        if (!IsPlayerInWorld() || this.loginWarmupSeconds > 0f)
         {
             return;
         }
@@ -127,24 +129,24 @@ public class ItemManager
     public void OnLogin()
     {
         this.ClearPending();
-        this.loginWarmupSeconds = 1.5f;
+        this.loginWarmupSeconds = LoginWarmupDuration;
     }
 
     public void OnLogout(int type, int code)
     {
         this.ClearPending();
-        this.loginWarmupSeconds = 0f;
+        this.loginWarmupSeconds = LoginWarmupDuration;
     }
 
     public void InitializeIfLoggedIn()
     {
         this.ClearPending();
-        this.loginWarmupSeconds = 0f;
+        this.loginWarmupSeconds = IsPlayerInWorld() ? 0f : LoginWarmupDuration;
     }
 
     public void OnFrameworkUpdate(IFramework framework)
     {
-        if (!Service.ClientState.IsLoggedIn)
+        if (!IsPlayerInWorld())
         {
             return;
         }
@@ -152,7 +154,7 @@ public class ItemManager
         var dt = (float)framework.UpdateDelta.TotalSeconds;
         if (this.loginWarmupSeconds > 0f)
         {
-            this.loginWarmupSeconds -= dt;
+            this.loginWarmupSeconds = MathF.Max(0f, this.loginWarmupSeconds - dt);
             return;
         }
 
@@ -274,5 +276,14 @@ public class ItemManager
         this.representativeItemIds.Clear();
         this.hasPendingEvents = false;
         this.flushCountdownSeconds = 0f;
+    }
+
+    private static bool IsPlayerInWorld()
+    {
+        return Service.ClientState.IsLoggedIn &&
+               Service.PlayerState.IsLoaded &&
+               !Service.Condition[ConditionFlag.BetweenAreas] &&
+               !Service.Condition[ConditionFlag.BetweenAreas51] &&
+               !Service.Condition[ConditionFlag.LoggingOut];
     }
 }

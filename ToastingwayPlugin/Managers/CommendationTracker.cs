@@ -1,3 +1,4 @@
+using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Plugin.Services;
 
 using Toastingway.Enums;
@@ -8,28 +9,29 @@ namespace Toastingway;
 public sealed class CommendationTracker
 {
     private const uint CommendationIconId = 2802;
+    private const float LoginWarmupDuration = 2.0f;
 
     private short previousCommendations;
     private bool isBaselineReady;
-    private float loginWarmupSeconds;
+    private float loginWarmupSeconds = LoginWarmupDuration;
 
     public void OnLogin()
     {
         this.previousCommendations = 0;
         this.isBaselineReady = false;
-        this.loginWarmupSeconds = 1.5f;
+        this.loginWarmupSeconds = LoginWarmupDuration;
     }
 
     public void OnLogout(int type, int code)
     {
         this.previousCommendations = 0;
         this.isBaselineReady = false;
-        this.loginWarmupSeconds = 0f;
+        this.loginWarmupSeconds = LoginWarmupDuration;
     }
 
     public void InitializeIfLoggedIn()
     {
-        if (Service.ClientState.IsLoggedIn && Service.PlayerState.IsLoaded)
+        if (IsPlayerInWorld())
         {
             this.previousCommendations = Service.PlayerState.PlayerCommendations;
             this.isBaselineReady = true;
@@ -39,7 +41,7 @@ public sealed class CommendationTracker
 
     public void OnFrameworkUpdate(IFramework framework)
     {
-        if (!Service.ClientState.IsLoggedIn || !Service.PlayerState.IsLoaded)
+        if (!IsPlayerInWorld())
         {
             return;
         }
@@ -52,7 +54,7 @@ public sealed class CommendationTracker
 
         if (this.loginWarmupSeconds > 0f)
         {
-            this.loginWarmupSeconds -= (float)framework.UpdateDelta.TotalSeconds;
+            this.loginWarmupSeconds = MathF.Max(0f, this.loginWarmupSeconds - (float)framework.UpdateDelta.TotalSeconds);
             this.previousCommendations = current;
             this.isBaselineReady = true;
             return;
@@ -84,5 +86,14 @@ public sealed class CommendationTracker
 
             Service.NotifierManager.RequestShowToast(payload);
         }
+    }
+
+    private static bool IsPlayerInWorld()
+    {
+        return Service.ClientState.IsLoggedIn &&
+               Service.PlayerState.IsLoaded &&
+               !Service.Condition[ConditionFlag.BetweenAreas] &&
+               !Service.Condition[ConditionFlag.BetweenAreas51] &&
+               !Service.Condition[ConditionFlag.LoggingOut];
     }
 }
