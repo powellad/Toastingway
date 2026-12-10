@@ -36,13 +36,7 @@ public class Configuration : IPluginConfiguration
     public void NormalizeAndMigrate()
     {
         var changed = false;
-
-        if (this.Anchor == null)
-        {
-            this.Anchor = new ToastAnchorConfig();
-            changed = true;
-        }
-
+        
         if (!Enum.IsDefined(this.Anchor.Growth))
         {
             this.Anchor.Growth = GrowthDirection.Up;
@@ -53,7 +47,7 @@ public class Configuration : IPluginConfiguration
 
         foreach (var category in Enum.GetValues<ToastCategory>())
         {
-            if (!this.CategoryRules.TryGetValue(category, out var rule) || rule == null)
+            if (!this.CategoryRules.TryGetValue(category, out _))
             {
                 this.CategoryRules[category] = new CategoryRuleConfig
                 {

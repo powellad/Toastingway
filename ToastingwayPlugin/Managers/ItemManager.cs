@@ -4,59 +4,141 @@ using Dalamud.Plugin.Services;
 using Lumina.Excel.Sheets;
 
 using Toastingway.Enums;
+using Toastingway.Extensions;
 using Toastingway.Models;
 
 namespace Toastingway;
 
 public class ItemManager
 {
-    private readonly record struct ItemSnapshotKey(
+    private readonly record struct GainKey(
         ToastCategory Category,
         uint BaseItemId,
         bool IsHq,
         bool IsCollectable);
 
-    private static readonly (GameInventoryType Type, ToastCategory Category)[] MonitoredInventories =
-    [
-        (GameInventoryType.Inventory1, ToastCategory.Inventory),
-        (GameInventoryType.Inventory2, ToastCategory.Inventory),
-        (GameInventoryType.Inventory3, ToastCategory.Inventory),
-        (GameInventoryType.Inventory4, ToastCategory.Inventory),
-        (GameInventoryType.Currency, ToastCategory.Currency),
-        (GameInventoryType.Crystals, ToastCategory.Crystals),
-    ];
+    private readonly record struct ItemIdentityKey(
+        uint BaseItemId,
+        bool IsHq,
+        bool IsCollectable);
 
-    private Dictionary<ItemSnapshotKey, long> previousTotals = [];
-    private bool isBaselineReady;
-    private bool isDirty;
+    private const float SettleWindowSeconds = 0.15f;
+
+    private readonly Dictionary<GainKey, long> pendingGains = [];
+    private readonly Dictionary<ItemIdentityKey, long> pendingRemovals = [];
+    private readonly Dictionary<GainKey, uint> representativeItemIds = [];
+
+    private bool hasPendingEvents;
+    private float flushCountdownSeconds;
     private float loginWarmupSeconds;
 
     public void OnInventoryChanged(IReadOnlyCollection<InventoryEventArgs> events)
     {
-        this.isDirty = true;
+        if (!Service.ClientState.IsLoggedIn || this.loginWarmupSeconds > 0f)
+        {
+            return;
+        }
+
+        foreach (var ev in events)
+        {
+            switch (ev)
+            {
+                case InventoryComplexEventArgs complex:
+                    if (complex.SourceInventory.IsOwnedOrStorage())
+                    {
+                        continue;
+                    }
+
+                    if (complex.TargetInventory.GetActiveToastCategory() is { } moveCat &&
+                        !complex.Item.IsEmpty &&
+                        complex.Item.BaseItemId != 0 &&
+                        complex.Item.Quantity > 0)
+                    {
+                        this.RecordGain(moveCat, complex.Item, complex.Item.Quantity);
+                    }
+
+                    break;
+
+                case InventoryItemAddedArgs added:
+                    if (added.Inventory.GetActiveToastCategory() is { } addCat &&
+                        !added.Item.IsEmpty &&
+                        added.Item.BaseItemId != 0 &&
+                        added.Item.Quantity > 0)
+                    {
+                        this.RecordGain(addCat, added.Item, added.Item.Quantity);
+                    }
+
+                    break;
+
+                case InventoryItemRemovedArgs removed:
+                    if (removed.Inventory.IsOwnedOrStorage() &&
+                        removed.Item.BaseItemId != 0 &&
+                        removed.Item.Quantity > 0)
+                    {
+                        this.RecordRemoval(removed.Item, removed.Item.Quantity);
+                    }
+
+                    break;
+
+                case InventoryItemChangedArgs changed:
+                {
+                    var oldItem = changed.OldItemState;
+                    var newItem = changed.Item;
+
+                    if (oldItem.BaseItemId == newItem.BaseItemId)
+                    {
+                        var diff = newItem.Quantity - oldItem.Quantity;
+                        if (diff > 0 &&
+                            changed.Inventory.GetActiveToastCategory() is { } chgCat &&
+                            newItem.BaseItemId != 0)
+                        {
+                            this.RecordGain(chgCat, newItem, diff);
+                        }
+                        else if (diff < 0 &&
+                                 changed.Inventory.IsOwnedOrStorage() &&
+                                 oldItem.BaseItemId != 0)
+                        {
+                            this.RecordRemoval(oldItem, -diff);
+                        }
+                    }
+                    else
+                    {
+                        if (oldItem.BaseItemId != 0 &&
+                            oldItem.Quantity > 0 &&
+                            changed.Inventory.IsOwnedOrStorage())
+                        {
+                            this.RecordRemoval(oldItem, oldItem.Quantity);
+                        }
+
+                        if (newItem.BaseItemId != 0 &&
+                            newItem.Quantity > 0 &&
+                            changed.Inventory.GetActiveToastCategory() is { } swapCat)
+                        {
+                            this.RecordGain(swapCat, newItem, newItem.Quantity);
+                        }
+                    }
+
+                    break;
+                }
+            }
+        }
     }
 
     public void OnLogin()
     {
-        this.previousTotals.Clear();
-        this.isBaselineReady = false;
+        this.ClearPending();
         this.loginWarmupSeconds = 1.5f;
-        this.isDirty = true;
     }
 
     public void OnLogout(int type, int code)
     {
-        this.previousTotals.Clear();
-        this.isBaselineReady = false;
-        this.isDirty = false;
+        this.ClearPending();
         this.loginWarmupSeconds = 0f;
     }
 
     public void InitializeIfLoggedIn()
     {
-        this.TakeSnapshot(emitToasts: false);
-        this.isBaselineReady = true;
-        this.isDirty = false;
+        this.ClearPending();
         this.loginWarmupSeconds = 0f;
     }
 
@@ -67,107 +149,130 @@ public class ItemManager
             return;
         }
 
+        var dt = (float)framework.UpdateDelta.TotalSeconds;
         if (this.loginWarmupSeconds > 0f)
         {
-            this.loginWarmupSeconds -= (float)framework.UpdateDelta.TotalSeconds;
-            if (this.isDirty || !this.isBaselineReady)
+            this.loginWarmupSeconds -= dt;
+            return;
+        }
+
+        if (!this.hasPendingEvents)
+        {
+            return;
+        }
+
+        this.flushCountdownSeconds -= dt;
+        if (this.flushCountdownSeconds > 0f)
+        {
+            return;
+        }
+
+        this.FlushPending();
+    }
+
+    private void FlushPending()
+    {
+        var itemSheet = Service.DataManager.GetExcelSheet<Item>();
+
+        foreach (var (gainKey, gainedQty) in this.pendingGains)
+        {
+            var idKey = new ItemIdentityKey(gainKey.BaseItemId, gainKey.IsHq, gainKey.IsCollectable);
+            var removedQty = this.pendingRemovals.GetValueOrDefault(idKey);
+            var absorbed = Math.Min(gainedQty, removedQty);
+            if (absorbed > 0)
             {
-                this.TakeSnapshot(emitToasts: false);
-                this.isBaselineReady = true;
-                this.isDirty = false;
+                this.pendingRemovals[idKey] = removedQty - absorbed;
             }
 
+            var netGain = gainedQty - absorbed;
+            if (netGain <= 0)
+            {
+                continue;
+            }
+
+            if (!itemSheet.TryGetRow(gainKey.BaseItemId, out var excelItem))
+            {
+                Service.PluginLog.Debug($"Couldn't find Lumina item row for base item {gainKey.BaseItemId}.");
+                continue;
+            }
+
+            var title = excelItem.Name.ExtractText();
+            if (string.IsNullOrWhiteSpace(title))
+            {
+                title = $"Item #{gainKey.BaseItemId}";
+            }
+
+            var subtitle = gainKey.Category switch
+            {
+                ToastCategory.Currency => "Currency",
+                ToastCategory.Crystals => "Crystals",
+                _ => gainKey.IsHq
+                    ? "High-Quality Item"
+                    : gainKey.IsCollectable
+                        ? "Collectable Item"
+                        : "Item Received",
+            };
+
+            var repItemId = this.representativeItemIds.GetValueOrDefault(gainKey, gainKey.BaseItemId);
+            var clampedQty = (uint)Math.Min(netGain, uint.MaxValue);
+            var payload = new ToastPayload(
+                gainKey.Category,
+                repItemId,
+                gainKey.BaseItemId,
+                excelItem.Icon,
+                title,
+                subtitle,
+                clampedQty,
+                gainKey.IsHq,
+                gainKey.IsCollectable,
+                excelItem.Rarity);
+
+            Service.NotifierManager.RequestShowToast(payload);
+        }
+
+        this.ClearPending();
+    }
+
+    private void RecordGain(ToastCategory category, GameInventoryItem item, int quantity)
+    {
+        if (quantity <= 0)
+        {
             return;
         }
 
-        if (!this.isBaselineReady)
+        var key = new GainKey(category, item.BaseItemId, item.IsHq, item.IsCollectable);
+        this.pendingGains[key] = this.pendingGains.GetValueOrDefault(key) + quantity;
+        this.representativeItemIds.TryAdd(key, item.ItemId);
+        this.MarkPending();
+    }
+
+    private void RecordRemoval(GameInventoryItem item, int quantity)
+    {
+        if (quantity <= 0)
         {
-            this.TakeSnapshot(emitToasts: false);
-            this.isBaselineReady = true;
-            this.isDirty = false;
             return;
         }
 
-        if (this.isDirty)
+        var key = new ItemIdentityKey(item.BaseItemId, item.IsHq, item.IsCollectable);
+        this.pendingRemovals[key] = this.pendingRemovals.GetValueOrDefault(key) + quantity;
+        this.MarkPending();
+    }
+
+    private void MarkPending()
+    {
+        if (!this.hasPendingEvents)
         {
-            this.isDirty = false;
-            this.TakeSnapshot(emitToasts: true);
+            this.hasPendingEvents = true;
+            this.flushCountdownSeconds = SettleWindowSeconds;
         }
     }
 
-    private void TakeSnapshot(bool emitToasts)
+    private void ClearPending()
     {
-        var newTotals = new Dictionary<ItemSnapshotKey, long>();
-        var representativeIds = emitToasts ? new Dictionary<ItemSnapshotKey, uint>() : null;
-
-        foreach (var (inventoryType, category) in MonitoredInventories)
-        {
-            var items = Service.GameInventory.GetInventoryItems(inventoryType);
-            foreach (var item in items)
-            {
-                if (item.IsEmpty || item.BaseItemId == 0 || item.Quantity <= 0)
-                {
-                    continue;
-                }
-
-                var key = new ItemSnapshotKey(category, item.BaseItemId, item.IsHq, item.IsCollectable);
-                newTotals[key] = newTotals.GetValueOrDefault(key) + item.Quantity;
-                representativeIds?.TryAdd(key, item.ItemId);
-            }
-        }
-
-        if (emitToasts)
-        {
-            var itemSheet = Service.DataManager.GetExcelSheet<Item>();
-            foreach (var (key, newQty) in newTotals)
-            {
-                var delta = newQty - this.previousTotals.GetValueOrDefault(key);
-                if (delta <= 0)
-                {
-                    continue;
-                }
-
-                if (!itemSheet.TryGetRow(key.BaseItemId, out var excelItem))
-                {
-                    Service.PluginLog.Debug($"Couldn't find Lumina item row for base item {key.BaseItemId}.");
-                    continue;
-                }
-
-                var title = excelItem.Name.ExtractText();
-                if (string.IsNullOrWhiteSpace(title))
-                {
-                    title = $"Item #{key.BaseItemId}";
-                }
-
-                var subtitle = key.Category switch
-                {
-                    ToastCategory.Currency => "Currency",
-                    ToastCategory.Crystals => "Crystals",
-                    _ => key.IsHq
-                        ? "High-Quality Item"
-                        : key.IsCollectable
-                            ? "Collectable Item"
-                            : "Item Received",
-                };
-
-                var repItemId = representativeIds!.GetValueOrDefault(key, key.BaseItemId);
-                var clampedQty = (uint)Math.Min(delta, uint.MaxValue);
-                var payload = new ToastPayload(
-                    key.Category,
-                    repItemId,
-                    key.BaseItemId,
-                    excelItem.Icon,
-                    title,
-                    subtitle,
-                    clampedQty,
-                    key.IsHq,
-                    key.IsCollectable,
-                    excelItem.Rarity);
-
-                Service.NotifierManager.RequestShowToast(payload);
-            }
-        }
-
-        this.previousTotals = newTotals;
+        this.pendingGains.Clear();
+        this.pendingRemovals.Clear();
+        this.representativeItemIds.Clear();
+        this.hasPendingEvents = false;
+        this.flushCountdownSeconds = 0f;
     }
 }
