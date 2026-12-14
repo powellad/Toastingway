@@ -1,6 +1,6 @@
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
   <PropertyGroup>
-      <AssemblyVersion>1.4.0.1</AssemblyVersion>
+      <AssemblyVersion>2.0.0.0</AssemblyVersion>
       <Description>The Toastingway plugin.</Description>
       <PackageProjectUrl>https://github.com/powellad/Toastingway</PackageProjectUrl>
       <IsPackable>false</IsPackable>
@@ -8,6 +8,10 @@
       <Platforms>x64</Platforms>
       <Nullable>enable</Nullable>
   </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="ToastingwayPlugin.Tests" />
+  </ItemGroup>
 
   <ItemGroup>
         <Content Include="ToastingwayPlugin.json">

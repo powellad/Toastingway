@@ -2,27 +2,25 @@
 
 ![Usage](./screenshot.png)
 
-A simple plugin to show some native toasts for items, crystals, or gil.
+A Dalamud plugin for Final Fantasy XIV that shows toast notifications when you receive items, currencies, crystals, or player commendations.
 
-## Main Points
+## Features
 
-* Shows toasts for 
-  * Items
-  * Crystals
-  * Gil
-  * MGP
-  * GC Seals
-  * Wolf Marks
-  * Allied Seals
-* Toasts can be toggled on and off for broad categories.
+* **Tracked categories**
+  * **Items**
+  * **Crystals**
+  * **Currency**: Gil, MGP, seals, Wolf Marks, tomestones, scrips, etc.  
+  * **Player Commendations**
+* **Three toast display providers**
+  * **FFXIV**: built-in quest-style toasts.
+  * **Dalamud**: standard Dalamud toasts.
+  * **Card**: custom animated cards.
 
-## Future to-do
+## Commands
 
-1. Beast tribe reputation and currency (not in Dalamud API yet)
-2. Commendations (not in Dalamud API yet)
-3. ~~HQ/NQ distinction~~ (Fixed with 1.2)
-
-## Known issues
-
-1. Not quite working with collectibles.
-2. Double toasts when gathering.
+| Command | Description |
+| --- | --- |
+| `/tw` | Toggle the Toastingway configuration window. |
+| `/tw anchor` | Toggle the draggable anchor overlay for positioning Card toasts. |
+| `/tw resetanchor` | Reset the Card toast anchor back to its default screen position. |
+| `/tw test` | Spawn sample toasts across enabled categories using the active provider. |
