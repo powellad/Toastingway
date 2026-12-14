@@ -1,17 +1,17 @@
 using Dalamud.Interface.ImGuiNotification;
 
-namespace Toastingway;
+namespace Toastingway.Notifiers;
 
-public class DalamudToastNotifier : Notifier
+public sealed class DalamudToastNotifier : Notifier
 {
     protected override void ShowNotification()
-    {        
+    {
         var notification = new Notification
         {
             Content = this.ToastMessage,
-            Title = string.Empty
+            Title = string.Empty,
         };
-        
+
         Service.NotificationManager.AddNotification(notification);
     }
 }

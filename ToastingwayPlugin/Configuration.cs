@@ -1,6 +1,9 @@
 using Dalamud.Configuration;
 using Dalamud.Game.Gui.Toast;
 
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+
 using Toastingway.Enums;
 using Toastingway.Models;
 
@@ -9,19 +12,16 @@ namespace Toastingway;
 [Serializable]
 public class Configuration : IPluginConfiguration
 {
-    public int Version { get; set; } = 0;
+    [JsonExtensionData]
+    private IDictionary<string, JToken>? legacyData;
 
-    public bool ShowInventory { get; set; } = true;
+    private Action<Configuration>? saveHandler;
 
-    public bool ShowCurrency { get; set; } = true;
-
-    public bool ShowCrystals { get; set; } = true;
-
-    public bool ShowCommendations { get; set; } = true;
+    public int Version { get; set; }
 
     public QuestToastPosition ToastPosition { get; set; } = QuestToastPosition.Centre;
 
-    public NotifierProvider NotifierProvider { get; set; } = NotifierProvider.InGame;
+    public NotifierProvider NotifierProvider { get; set; } = NotifierProvider.Card;
 
     public ToastAnchorConfig Anchor { get; set; } = new();
 
@@ -33,45 +33,54 @@ public class Configuration : IPluginConfiguration
 
     public bool RightClickDismiss { get; set; } = true;
 
+    internal void SetSaveHandler(Action<Configuration> handler)
+    {
+        this.saveHandler = handler;
+    }
+
     public void NormalizeAndMigrate()
     {
         var changed = false;
-        
+
         if (!Enum.IsDefined(this.Anchor.Growth))
         {
             this.Anchor.Growth = GrowthDirection.Up;
             changed = true;
         }
 
-        this.CategoryRules ??= [];
-
-        foreach (var category in Enum.GetValues<ToastCategory>())
-        {
-            if (!this.CategoryRules.TryGetValue(category, out _))
-            {
-                this.CategoryRules[category] = new CategoryRuleConfig
-                {
-                    Enabled = this.GetLegacyEnabled(category),
-                };
-                changed = true;
-            }
-        }
-
         if (this.Version == 0)
         {
             foreach (var category in Enum.GetValues<ToastCategory>())
             {
-                this.CategoryRules[category].Enabled = this.GetLegacyEnabled(category);
+                var defaultEnabled = !this.CategoryRules.TryGetValue(category, out var existing) || existing.Enabled;
+
+                this.CategoryRules[category] = new CategoryRuleConfig
+                {
+                    Enabled = this.TryReadLegacyFlag(category, defaultEnabled),
+                };
             }
 
             this.Version = 1;
             changed = true;
         }
 
-        this.ShowInventory = this.CategoryRules[ToastCategory.Inventory].Enabled;
-        this.ShowCurrency = this.CategoryRules[ToastCategory.Currency].Enabled;
-        this.ShowCrystals = this.CategoryRules[ToastCategory.Crystals].Enabled;
-        this.ShowCommendations = this.CategoryRules[ToastCategory.Commendation].Enabled;
+        foreach (var category in Enum.GetValues<ToastCategory>())
+        {
+            if (!this.CategoryRules.ContainsKey(category))
+            {
+                this.CategoryRules[category] = new CategoryRuleConfig
+                {
+                    Enabled = true,
+                };
+                changed = true;
+            }
+        }
+
+        if (this.legacyData is { Count: > 0 })
+        {
+            this.legacyData = null;
+            changed = true;
+        }
 
         if (changed)
         {
@@ -81,9 +90,7 @@ public class Configuration : IPluginConfiguration
 
     public bool IsCategoryEnabled(ToastCategory category)
     {
-        return this.CategoryRules.TryGetValue(category, out var rule)
-            ? rule.Enabled
-            : this.GetLegacyEnabled(category);
+        return !this.CategoryRules.TryGetValue(category, out var rule) || rule.Enabled;
     }
 
     public void SetCategoryEnabled(ToastCategory category, bool enabled)
@@ -99,38 +106,33 @@ public class Configuration : IPluginConfiguration
                 Enabled = enabled,
             };
         }
-
-        switch (category)
-        {
-            case ToastCategory.Inventory:
-                this.ShowInventory = enabled;
-                break;
-            case ToastCategory.Currency:
-                this.ShowCurrency = enabled;
-                break;
-            case ToastCategory.Crystals:
-                this.ShowCrystals = enabled;
-                break;
-            case ToastCategory.Commendation:
-                this.ShowCommendations = enabled;
-                break;
-        }
     }
 
     public void Save()
     {
-        Service.PluginInterface.SavePluginConfig(this);
+        this.saveHandler?.Invoke(this);
     }
 
-    private bool GetLegacyEnabled(ToastCategory category)
+    private bool TryReadLegacyFlag(ToastCategory category, bool fallback)
     {
-        return category switch
+        if (this.legacyData is null)
         {
-            ToastCategory.Inventory => this.ShowInventory,
-            ToastCategory.Currency => this.ShowCurrency,
-            ToastCategory.Crystals => this.ShowCrystals,
-            ToastCategory.Commendation => this.ShowCommendations,
-            _ => true,
+            return fallback;
+        }
+
+        var legacyKey = category switch
+        {
+            ToastCategory.Inventory => "ShowInventory",
+            ToastCategory.Currency => "ShowCurrency",
+            ToastCategory.Crystals => "ShowCrystals",
+            ToastCategory.Commendation => "ShowCommendations",
+            _ => null,
         };
+
+        return legacyKey is not null &&
+               this.legacyData.TryGetValue(legacyKey, out var token) &&
+               token.Type == JTokenType.Boolean
+            ? token.Value<bool>()
+            : fallback;
     }
 }

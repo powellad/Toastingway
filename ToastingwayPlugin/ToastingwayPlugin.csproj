@@ -10,6 +10,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="ToastingwayPlugin.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
         <Content Include="ToastingwayPlugin.json">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </Content>

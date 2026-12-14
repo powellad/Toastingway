@@ -20,6 +20,7 @@
   <ItemGroup>
     <ProjectReference Include="..\ToastingwayPlugin\ToastingwayPlugin.csproj" />
     <Reference Include="$(DalamudLibPath)Dalamud.dll" Private="true" />
+    <Reference Include="$(DalamudLibPath)Newtonsoft.Json.dll" Private="true" />
   </ItemGroup>
 
   <ItemGroup>

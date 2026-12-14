@@ -5,197 +5,255 @@ using Dalamud.Game.Gui.Toast;
 using Dalamud.Interface.Windowing;
 
 using Toastingway.Enums;
+using Toastingway.Managers;
+using Toastingway.Rendering;
 
 namespace Toastingway.Windows;
 
-public class ConfigWindow : Window, IDisposable
+public sealed class ConfigWindow : Window, IDisposable
 {
     private static readonly NotifierProvider[] Providers = Enum.GetValues<NotifierProvider>();
+    private static readonly QuestToastPosition[] ToastPositions = Enum.GetValues<QuestToastPosition>();
     private static readonly GrowthDirection[] GrowthDirections = Enum.GetValues<GrowthDirection>();
     private static readonly ClickThroughMode[] ClickThroughModes = Enum.GetValues<ClickThroughMode>();
 
-    private static readonly Dictionary<NotifierProvider, string> ProviderTitles = new()
-    {
-        { NotifierProvider.InGame, "FFXIV" },
-        { NotifierProvider.DalamudDefault, "Dalamud" },
-        { NotifierProvider.Card, "Card" },
-    };
+    private static readonly string[] ProviderLabels =
+    [
+        .. Providers
+            .Select(v => v switch
+            {
+                NotifierProvider.InGame => "FFXIV",
+                NotifierProvider.DalamudDefault => "Dalamud",
+                NotifierProvider.Card => "Card",
+                _ => v.ToString(),
+            })
+    ];
 
-    private static readonly Dictionary<ClickThroughMode, string> ClickThroughTitles = new()
-    {
-        { ClickThroughMode.InCombat, "In Combat" },
-        { ClickThroughMode.Never, "Never" },
-        { ClickThroughMode.Always, "Always" },
-    };
+    private static readonly string[] ToastPositionLabels =
+    [
+        .. ToastPositions
+            .Select(v => v.ToString())
+    ];
 
-    public ConfigWindow() : base("Toastingway Config")
+    private static readonly string[] GrowthLabels =
+    [
+        .. GrowthDirections
+            .Select(v => v.ToString())
+    ];
+
+    private static readonly string[] ClickThroughLabels = ClickThroughModes
+        .Select(v => v switch
+        {
+            ClickThroughMode.InCombat => "In Combat",
+            ClickThroughMode.Never => "Never",
+            ClickThroughMode.Always => "Always",
+            _ => v.ToString(),
+        })
+        .ToArray();
+
+    private readonly Configuration configuration;
+    private readonly NotifierManager notifierManager;
+    private readonly AnchorOverlayRenderer anchorOverlayRenderer;
+
+    public ConfigWindow(
+        Configuration configuration,
+        NotifierManager notifierManager,
+        AnchorOverlayRenderer anchorOverlayRenderer)
+        : base("Toastingway Config")
     {
+        this.configuration = configuration;
+        this.notifierManager = notifierManager;
+        this.anchorOverlayRenderer = anchorOverlayRenderer;
         this.Flags = ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse;
     }
 
     public void Dispose()
     {
-        GC.SuppressFinalize(this);
     }
 
     public override void Draw()
     {
-        var configuration = Service.Configuration;
-
-        var showInventory = configuration.IsCategoryEnabled(ToastCategory.Inventory);
-        if (ImGui.Checkbox("Show toasts for new inventory items", ref showInventory))
-        {
-            configuration.SetCategoryEnabled(ToastCategory.Inventory, showInventory);
-            configuration.Save();
-        }
-
-        var showCurrency = configuration.IsCategoryEnabled(ToastCategory.Currency);
-        if (ImGui.Checkbox("Show toasts for new currency", ref showCurrency))
-        {
-            configuration.SetCategoryEnabled(ToastCategory.Currency, showCurrency);
-            configuration.Save();
-        }
-
-        var showCrystals = configuration.IsCategoryEnabled(ToastCategory.Crystals);
-        if (ImGui.Checkbox("Show toasts for new crystals", ref showCrystals))
-        {
-            configuration.SetCategoryEnabled(ToastCategory.Crystals, showCrystals);
-            configuration.Save();
-        }
-
-        var showCommendations = configuration.IsCategoryEnabled(ToastCategory.Commendation);
-        if (ImGui.Checkbox("Show toasts for player commendations", ref showCommendations))
-        {
-            configuration.SetCategoryEnabled(ToastCategory.Commendation, showCommendations);
-            configuration.Save();
-        }
+        this.DrawCategoryCheckbox("Show toasts for new inventory items", ToastCategory.Inventory);
+        this.DrawCategoryCheckbox("Show toasts for new currency", ToastCategory.Currency);
+        this.DrawCategoryCheckbox("Show toasts for new crystals", ToastCategory.Crystals);
+        this.DrawCategoryCheckbox("Show toasts for player commendations", ToastCategory.Commendation);
 
         ImGui.Separator();
 
-        var providerNames = Providers.Select(v => ProviderTitles[v]).ToList();
-        var selectedProvider = Math.Max(0, Array.IndexOf(Providers, configuration.NotifierProvider));
-        if (ImGui.Combo("Toast provider", ref selectedProvider, providerNames, providerNames.Count))
+        this.DrawEnumCombo(
+            "Toast provider",
+            this.configuration.NotifierProvider,
+            Providers,
+            ProviderLabels,
+            v => this.configuration.NotifierProvider = v);
+
+        switch (this.configuration.NotifierProvider)
         {
-            configuration.NotifierProvider = Providers[selectedProvider];
-            configuration.Save();
+            case NotifierProvider.InGame:
+                this.DrawEnumCombo(
+                    "Toast position",
+                    this.configuration.ToastPosition,
+                    ToastPositions,
+                    ToastPositionLabels,
+                    v => this.configuration.ToastPosition = v);
+                break;
+            case NotifierProvider.Card:
+                this.DrawCardSettings();
+                break;
+            case NotifierProvider.DalamudDefault:
+                break;
+            default:
+                throw new ArgumentOutOfRangeException();
         }
 
-        if (configuration.NotifierProvider == NotifierProvider.InGame)
+        ImGui.Spacing();
+
+        if (this.configuration.NotifierProvider == NotifierProvider.Card)
         {
-            var selectedPosition = (int)configuration.ToastPosition;
-            var positionNames = Enum.GetNames<QuestToastPosition>();
-            if (ImGui.Combo("Toast position", ref selectedPosition, positionNames, positionNames.Length))
-            {
-                configuration.ToastPosition = (QuestToastPosition)selectedPosition;
-                configuration.Save();
-            }
-
-            ImGui.Spacing();
-
-            if (ImGui.Button("Test Toast"))
-            {
-                Service.NotifierManager.SpawnTestToasts();
-            }
-        }
-        else if (configuration.NotifierProvider == NotifierProvider.Card)
-        {
-            var anchor = configuration.Anchor;
-
-            var growthNames = GrowthDirections.Select(v => v.ToString()).ToList();
-            var selectedGrowth = Math.Max(0, Array.IndexOf(GrowthDirections, anchor.Growth));
-            if (ImGui.Combo("Growth direction", ref selectedGrowth, growthNames, growthNames.Count))
-            {
-                anchor.Growth = GrowthDirections[selectedGrowth];
-                configuration.Save();
-            }
-
-            var maxActive = anchor.MaxActiveToasts;
-            if (ImGui.SliderInt("Max visible cards", ref maxActive, 1, 15, "%d", ImGuiSliderFlags.AlwaysClamp))
-            {
-                anchor.MaxActiveToasts = maxActive;
-            }
-
-            if (ImGui.IsItemDeactivatedAfterEdit())
-            {
-                configuration.Save();
-            }
-
-            var holdSeconds = anchor.HoldSeconds;
-            if (ImGui.SliderFloat("Display duration", ref holdSeconds, 1.0f, 15.0f, "%.1fs", ImGuiSliderFlags.AlwaysClamp))
-            {
-                anchor.HoldSeconds = holdSeconds;
-            }
-
-            if (ImGui.IsItemDeactivatedAfterEdit())
-            {
-                configuration.Save();
-            }
-
-            var scale = anchor.Scale;
-            if (ImGui.SliderFloat("Card scale", ref scale, 0.75f, 1.75f, "%.2fx", ImGuiSliderFlags.AlwaysClamp))
-            {
-                anchor.Scale = scale;
-            }
-
-            if (ImGui.IsItemDeactivatedAfterEdit())
-            {
-                configuration.Save();
-            }
-
-            var clickThroughNames = ClickThroughModes.Select(v => ClickThroughTitles[v]).ToList();
-            var selectedClickThrough = Math.Max(0, Array.IndexOf(ClickThroughModes, configuration.ClickThrough));
-            if (ImGui.Combo("Click-through", ref selectedClickThrough, clickThroughNames, clickThroughNames.Count))
-            {
-                configuration.ClickThrough = ClickThroughModes[selectedClickThrough];
-                configuration.Save();
-            }
-
-            var pauseOnHover = configuration.PauseOnHover;
-            if (ImGui.Checkbox("Pause timer on hover", ref pauseOnHover))
-            {
-                configuration.PauseOnHover = pauseOnHover;
-                configuration.Save();
-            }
-
-            var rightClickDismiss = configuration.RightClickDismiss;
-            if (ImGui.Checkbox("Right-click to dismiss", ref rightClickDismiss))
-            {
-                configuration.RightClickDismiss = rightClickDismiss;
-                configuration.Save();
-            }
-
-            ImGui.Spacing();
-
-            var anchorBtnLabel = Service.AnchorOverlayRenderer.IsUnlocked ? "Lock Anchor" : "Unlock Anchor";
-            if (ImGui.Button(anchorBtnLabel))
-            {
-                Service.AnchorOverlayRenderer.IsUnlocked = !Service.AnchorOverlayRenderer.IsUnlocked;
-            }
-
+            this.DrawAnchorButtons();
             ImGui.SameLine();
-
-            if (ImGui.Button("Reset Anchor"))
-            {
-                anchor.Position = new Vector2(-1f, -1f);
-                configuration.Save();
-                Service.AnchorOverlayRenderer.RequestPositionSync();
-            }
-
-            ImGui.SameLine();
-
-            if (ImGui.Button("Test Toast"))
-            {
-                Service.NotifierManager.SpawnTestToasts();
-            }
         }
-        else if (configuration.NotifierProvider == NotifierProvider.DalamudDefault)
-        {
-            ImGui.Spacing();
 
-            if (ImGui.Button("Test Toast"))
-            {
-                Service.NotifierManager.SpawnTestToasts();
-            }
+        this.DrawTestToastButton();
+    }
+
+    private void DrawCardSettings()
+    {
+        var anchor = this.configuration.Anchor;
+
+        this.DrawEnumCombo(
+            "Growth direction",
+            anchor.Growth,
+            GrowthDirections,
+            GrowthLabels,
+            v => anchor.Growth = v);
+
+        this.DrawSliderInt(
+            "Max visible cards",
+            anchor.MaxActiveToasts,
+            1,
+            15,
+            "%d",
+            v => anchor.MaxActiveToasts = v);
+
+        this.DrawSliderFloat(
+            "Display duration",
+            anchor.HoldSeconds,
+            1.0f,
+            15.0f,
+            "%.1fs",
+            v => anchor.HoldSeconds = v);
+
+        this.DrawSliderFloat(
+            "Card scale",
+            anchor.Scale,
+            0.75f,
+            1.75f,
+            "%.2fx",
+            v => anchor.Scale = v);
+
+        this.DrawEnumCombo(
+            "Click-through",
+            this.configuration.ClickThrough,
+            ClickThroughModes,
+            ClickThroughLabels,
+            v => this.configuration.ClickThrough = v);
+
+        this.DrawCheckbox(
+            "Pause timer on hover",
+            this.configuration.PauseOnHover,
+            v => this.configuration.PauseOnHover = v);
+
+        this.DrawCheckbox(
+            "Right-click to dismiss",
+            this.configuration.RightClickDismiss,
+            v => this.configuration.RightClickDismiss = v);
+    }
+
+    private void DrawAnchorButtons()
+    {
+        var anchorBtnLabel = this.anchorOverlayRenderer.IsUnlocked ? "Lock Anchor" : "Unlock Anchor";
+        if (ImGui.Button(anchorBtnLabel))
+        {
+            this.anchorOverlayRenderer.IsUnlocked = !this.anchorOverlayRenderer.IsUnlocked;
+        }
+
+        ImGui.SameLine();
+
+        if (ImGui.Button("Reset Anchor"))
+        {
+            this.configuration.Anchor.Position = new Vector2(-1f, -1f);
+            this.configuration.Save();
+            this.anchorOverlayRenderer.RequestPositionSync();
+        }
+    }
+
+    private void DrawTestToastButton()
+    {
+        if (ImGui.Button("Test Toast"))
+        {
+            this.notifierManager.SpawnTestToasts();
+        }
+    }
+
+    private void DrawCategoryCheckbox(string label, ToastCategory category)
+    {
+        var enabled = this.configuration.IsCategoryEnabled(category);
+        if (ImGui.Checkbox(label, ref enabled))
+        {
+            this.configuration.SetCategoryEnabled(category, enabled);
+            this.configuration.Save();
+        }
+    }
+
+    private void DrawCheckbox(string label, bool value, Action<bool> apply)
+    {
+        if (ImGui.Checkbox(label, ref value))
+        {
+            apply(value);
+            this.configuration.Save();
+        }
+    }
+
+    private void DrawEnumCombo<TEnum>(
+        string label,
+        TEnum current,
+        TEnum[] values,
+        string[] labels,
+        Action<TEnum> apply)
+        where TEnum : struct, Enum
+    {
+        var selected = Math.Max(0, Array.IndexOf(values, current));
+        if (ImGui.Combo(label, ref selected, labels, labels.Length))
+        {
+            apply(values[selected]);
+            this.configuration.Save();
+        }
+    }
+
+    private void DrawSliderInt(string label, int value, int min, int max, string format, Action<int> apply)
+    {
+        if (ImGui.SliderInt(label, ref value, min, max, format, ImGuiSliderFlags.AlwaysClamp))
+        {
+            apply(value);
+        }
+
+        if (ImGui.IsItemDeactivatedAfterEdit())
+        {
+            this.configuration.Save();
+        }
+    }
+
+    private void DrawSliderFloat(string label, float value, float min, float max, string format, Action<float> apply)
+    {
+        if (ImGui.SliderFloat(label, ref value, min, max, format, ImGuiSliderFlags.AlwaysClamp))
+        {
+            apply(value);
+        }
+
+        if (ImGui.IsItemDeactivatedAfterEdit())
+        {
+            this.configuration.Save();
         }
     }
 }

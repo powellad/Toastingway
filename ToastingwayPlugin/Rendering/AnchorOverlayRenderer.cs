@@ -3,10 +3,11 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 
 using Toastingway.Enums;
+using Toastingway.Managers;
 
 namespace Toastingway.Rendering;
 
-public sealed class AnchorOverlayRenderer
+public sealed class AnchorOverlayRenderer(Configuration configuration, NotifierManager notifierManager)
 {
     private bool forceSyncPos;
 
@@ -24,11 +25,9 @@ public sealed class AnchorOverlayRenderer
             return;
         }
 
-        var config = Service.Configuration;
-        var anchor = config.Anchor;
-        var resolvedPos = CardToastManager.ResolveAnchorPosition(anchor);
-        var scale = Math.Clamp(anchor.Scale, 0.5f, 2.5f);
-        var boxSize = Vector2.Max(anchor.CardSize * scale, new Vector2(250f, 58f));
+        var anchor = configuration.Anchor;
+        var resolvedPos = ToastLayoutCalculator.ResolveAnchorPosition(anchor);
+        var boxSize = Vector2.Max(ToastLayoutCalculator.GetScaledCardSize(anchor), new Vector2(250f, 58f));
 
         ImGui.SetNextWindowPos(resolvedPos, this.forceSyncPos ? ImGuiCond.Always : ImGuiCond.Appearing);
         ImGui.SetNextWindowSize(boxSize, ImGuiCond.Always);
@@ -38,11 +37,11 @@ public sealed class AnchorOverlayRenderer
         ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 1.5f);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(8f, 6f));
 
-        var flags = ImGuiWindowFlags.NoTitleBar |
-                    ImGuiWindowFlags.NoResize |
-                    ImGuiWindowFlags.NoCollapse |
-                    ImGuiWindowFlags.NoScrollbar |
-                    ImGuiWindowFlags.NoSavedSettings;
+        const ImGuiWindowFlags flags = ImGuiWindowFlags.NoTitleBar |
+                                       ImGuiWindowFlags.NoResize |
+                                       ImGuiWindowFlags.NoCollapse |
+                                       ImGuiWindowFlags.NoScrollbar |
+                                       ImGuiWindowFlags.NoSavedSettings;
 
         if (ImGui.Begin("##ToastingwayAnchor", flags))
         {
@@ -52,7 +51,7 @@ public sealed class AnchorOverlayRenderer
                 anchor.Position = winPos;
                 if (ImGui.IsMouseReleased(ImGuiMouseButton.Left))
                 {
-                    config.Save();
+                    configuration.Save();
                 }
             }
 
@@ -66,7 +65,7 @@ public sealed class AnchorOverlayRenderer
 
             if (ImGui.SmallButton("Test"))
             {
-                Service.NotifierManager.SpawnTestToasts();
+                notifierManager.SpawnTestToasts();
             }
 
             ImGui.SameLine();
@@ -74,7 +73,7 @@ public sealed class AnchorOverlayRenderer
             if (ImGui.SmallButton("Lock"))
             {
                 this.IsUnlocked = false;
-                config.Save();
+                configuration.Save();
             }
         }
 

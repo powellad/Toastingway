@@ -1,39 +1,40 @@
-using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Plugin.Services;
 
-using Toastingway.Enums;
 using Toastingway.Models;
 
-namespace Toastingway;
+namespace Toastingway.Managers;
 
-public sealed class CommendationTracker
+public sealed class CommendationTracker : ISessionTracker
 {
-    private const uint CommendationIconId = 2802;
-    private const float LoginWarmupDuration = 2.0f;
+    internal const float LoginWarmupDuration = 2.0f;
+
+    private readonly Action<ToastPayload> emitToast;
+    private readonly Func<bool> isPlayerInWorld;
+    private readonly Func<short> getCommendations;
 
     private short previousCommendations;
     private bool isBaselineReady;
     private float loginWarmupSeconds = LoginWarmupDuration;
 
-    public void OnLogin()
+    public CommendationTracker(
+        Action<ToastPayload> emitToast,
+        Func<bool> isPlayerInWorld,
+        Func<short> getCommendations)
     {
-        this.previousCommendations = 0;
-        this.isBaselineReady = false;
-        this.loginWarmupSeconds = LoginWarmupDuration;
+        this.emitToast = emitToast;
+        this.isPlayerInWorld = isPlayerInWorld;
+        this.getCommendations = getCommendations;
     }
 
-    public void OnLogout(int type, int code)
-    {
-        this.previousCommendations = 0;
-        this.isBaselineReady = false;
-        this.loginWarmupSeconds = LoginWarmupDuration;
-    }
+    public void OnLogin() => this.Reset();
+
+    public void OnLogout(int type, int code) => this.Reset();
 
     public void InitializeIfLoggedIn()
     {
-        if (IsPlayerInWorld())
+        if (this.isPlayerInWorld())
         {
-            this.previousCommendations = Service.PlayerState.PlayerCommendations;
+            this.previousCommendations = this.getCommendations();
             this.isBaselineReady = true;
             this.loginWarmupSeconds = 0f;
         }
@@ -41,12 +42,17 @@ public sealed class CommendationTracker
 
     public void OnFrameworkUpdate(IFramework framework)
     {
-        if (!IsPlayerInWorld())
+        this.Update((float)framework.UpdateDelta.TotalSeconds);
+    }
+
+    internal void Update(float deltaSeconds)
+    {
+        if (!this.isPlayerInWorld())
         {
             return;
         }
 
-        var current = Service.PlayerState.PlayerCommendations;
+        var current = this.getCommendations();
         if (current < 0)
         {
             return;
@@ -54,7 +60,7 @@ public sealed class CommendationTracker
 
         if (this.loginWarmupSeconds > 0f)
         {
-            this.loginWarmupSeconds = MathF.Max(0f, this.loginWarmupSeconds - (float)framework.UpdateDelta.TotalSeconds);
+            this.loginWarmupSeconds = MathF.Max(0f, this.loginWarmupSeconds - deltaSeconds);
             this.previousCommendations = current;
             this.isBaselineReady = true;
             return;
@@ -72,28 +78,14 @@ public sealed class CommendationTracker
 
         if (delta > 0)
         {
-            var payload = new ToastPayload(
-                ToastCategory.Commendation,
-                0,
-                0,
-                CommendationIconId,
-                "Player Commendation",
-                "Commendation",
-                (uint)delta,
-                false,
-                false,
-                1);
-
-            Service.NotifierManager.RequestShowToast(payload);
+            this.emitToast(ToastPayload.ForCommendation((uint)delta));
         }
     }
 
-    private static bool IsPlayerInWorld()
+    private void Reset()
     {
-        return Service.ClientState.IsLoggedIn &&
-               Service.PlayerState.IsLoaded &&
-               !Service.Condition[ConditionFlag.BetweenAreas] &&
-               !Service.Condition[ConditionFlag.BetweenAreas51] &&
-               !Service.Condition[ConditionFlag.LoggingOut];
+        this.previousCommendations = 0;
+        this.isBaselineReady = false;
+        this.loginWarmupSeconds = LoginWarmupDuration;
     }
 }

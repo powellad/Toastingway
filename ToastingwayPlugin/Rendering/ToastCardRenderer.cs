@@ -11,12 +11,42 @@ namespace Toastingway.Rendering;
 
 public static class ToastCardRenderer
 {
+    private const ImGuiWindowFlags BaseWindowFlags =
+        ImGuiWindowFlags.NoTitleBar |
+        ImGuiWindowFlags.NoResize |
+        ImGuiWindowFlags.NoMove |
+        ImGuiWindowFlags.NoScrollbar |
+        ImGuiWindowFlags.NoScrollWithMouse |
+        ImGuiWindowFlags.NoCollapse |
+        ImGuiWindowFlags.NoBackground |
+        ImGuiWindowFlags.NoSavedSettings |
+        ImGuiWindowFlags.NoFocusOnAppearing |
+        ImGuiWindowFlags.NoNav;
+
+    private static readonly Vector4 BackdropColor = new(0.11f, 0.11f, 0.14f, 0.94f);
+    private static readonly Vector4 IconBackdropColor = new(0.05f, 0.05f, 0.07f, 0.9f);
+    private static readonly Vector4 QuantityColor = new(0.98f, 0.96f, 0.88f, 1f);
+    private static readonly Vector4 SubtitleColor = new(0.72f, 0.74f, 0.79f, 0.95f);
+    private static readonly Vector4 ShadowStrongColor = new(0f, 0f, 0f, 0.85f);
+    private static readonly Vector4 ShadowSoftColor = new(0f, 0f, 0f, 0.75f);
+
+    private readonly record struct CardDrawContext(
+        ImDrawListPtr DrawList,
+        Vector2 Pos,
+        Vector2 Max,
+        Vector2 Size,
+        float Scale,
+        float Alpha,
+        float PulseBoost,
+        Vector4 TitleColor,
+        Vector4 AccentColor,
+        Vector4 BorderColor);
+
     public static void DrawCard(ToastInstance card, ToastAnchorConfig anchor, Configuration config)
     {
-        var scale = Math.Clamp(anchor.Scale, 0.5f, 2.5f);
+        var scale = ToastLayoutCalculator.ClampScale(anchor.Scale);
         var cardSize = anchor.CardSize * scale;
         var pos = card.CurrentPos;
-        var pMax = pos + cardSize;
 
         var isClickThrough = config.ClickThrough == ClickThroughMode.Always ||
                              (config.ClickThrough == ClickThroughMode.InCombat && Service.Condition[ConditionFlag.InCombat]);
@@ -26,247 +56,263 @@ public static class ToastCardRenderer
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
 
-        var flags = ImGuiWindowFlags.NoTitleBar |
-                    ImGuiWindowFlags.NoResize |
-                    ImGuiWindowFlags.NoMove |
-                    ImGuiWindowFlags.NoScrollbar |
-                    ImGuiWindowFlags.NoScrollWithMouse |
-                    ImGuiWindowFlags.NoCollapse |
-                    ImGuiWindowFlags.NoBackground |
-                    ImGuiWindowFlags.NoSavedSettings |
-                    ImGuiWindowFlags.NoFocusOnAppearing |
-                    ImGuiWindowFlags.NoNav;
-
-        if (isClickThrough)
-        {
-            flags |= ImGuiWindowFlags.NoInputs;
-        }
+        var flags = isClickThrough ? BaseWindowFlags | ImGuiWindowFlags.NoInputs : BaseWindowFlags;
 
         if (ImGui.Begin($"##ToastingwayCard_{card.Id}", flags))
         {
-            if (!isClickThrough)
-            {
-                ImGui.SetCursorScreenPos(pos);
-                ImGui.InvisibleButton("##hit", cardSize);
-                card.IsHovered = ImGui.IsItemHovered();
+            HandleInteraction(card, pos, cardSize, isClickThrough, config.RightClickDismiss);
 
-                if (config.RightClickDismiss &&
-                    ImGui.IsItemClicked(ImGuiMouseButton.Right) &&
-                    card.Phase != ToastLifecyclePhase.Exiting)
-                {
-                    card.Phase = ToastLifecyclePhase.Exiting;
-                    card.PhaseElapsed = 0f;
-                }
-            }
-            else
-            {
-                card.IsHovered = false;
-            }
-
-            var drawList = ImGui.GetWindowDrawList();
-            var alpha = Math.Clamp(card.Opacity, 0f, 1f);
-            var payload = card.Payload;
-
-            var titleColor = GetRarityColor(payload.Rarity);
-            var accentColor = GetAccentColor(payload, titleColor);
-
-            var pulseBoost = MathF.Sin(Math.Clamp(card.PulseTimer, 0f, 1f) * MathF.PI);
-            var borderBoostColor = Vector4.Lerp(accentColor, Vector4.One, pulseBoost * 0.45f);
-
-            // Outer glow
-            if (payload.Rarity >= 2 || payload.Category == ToastCategory.Commendation || card.PulseTimer > 0f)
-            {
-                var glowAlpha = (payload.Rarity >= 2 || payload.Category == ToastCategory.Commendation) ? 0.16f : 0f;
-                glowAlpha = MathF.Max(glowAlpha, pulseBoost * 0.28f);
-
-                if (glowAlpha > 0.005f)
-                {
-                    var glowPad = new Vector2(8f * scale, 8f * scale);
-                    drawList.PushClipRect(pos - glowPad, pMax + glowPad, false);
-
-                    var rounding = 8f * scale;
-                    drawList.AddRect(
-                        pos - new Vector2(2f, 2f),
-                        pMax + new Vector2(2f, 2f),
-                        ToU32(accentColor, alpha * glowAlpha),
-                        rounding,
-                        ImDrawFlags.RoundCornersAll,
-                        2.5f * scale);
-
-                    drawList.AddRect(
-                        pos - new Vector2(4f, 4f),
-                        pMax + new Vector2(4f, 4f),
-                        ToU32(accentColor, alpha * glowAlpha * 0.45f),
-                        rounding + 2f,
-                        ImDrawFlags.RoundCornersAll,
-                        3.5f * scale);
-
-                    drawList.PopClipRect();
-                }
-            }
-
-            // Backdrop
-            var cardRounding = 6f * scale;
-            drawList.AddRectFilled(
-                pos,
-                pMax,
-                ToU32(new Vector4(0.11f, 0.11f, 0.14f, 0.94f), alpha),
-                cardRounding);
-
-            drawList.PushClipRect(pos + Vector2.One, pMax - Vector2.One, true);
-            var gradMax = new Vector2(pos.X + cardSize.X * 0.55f, pMax.Y - 1f);
-            var leftTint = ToU32(accentColor, alpha * (0.18f + pulseBoost * 0.12f));
-            var rightClear = ToU32(accentColor, 0f);
-            drawList.AddRectFilledMultiColor(
-                pos + Vector2.One,
-                gradMax,
-                leftTint,
-                rightClear,
-                rightClear,
-                leftTint);
-            drawList.PopClipRect();
-
-            drawList.AddRect(
-                pos,
-                pMax,
-                ToU32(borderBoostColor, alpha),
-                cardRounding,
-                ImDrawFlags.RoundCornersAll,
-                1.5f * scale);
-
-            // Icon box
-            var pad = 6f * scale;
-            var baseIconDim = MathF.Max(16f, cardSize.Y - pad * 2f);
-            var iconScale = 1f + 0.07f * pulseBoost;
-            var iconDim = baseIconDim * iconScale;
-            var iconCenter = new Vector2(pos.X + pad + baseIconDim * 0.5f, pos.Y + cardSize.Y * 0.5f);
-            var iconMin = iconCenter - new Vector2(iconDim * 0.5f, iconDim * 0.5f);
-            var iconMax = iconCenter + new Vector2(iconDim * 0.5f, iconDim * 0.5f);
-            var iconRounding = 4f * scale;
-
-            drawList.AddRectFilled(
-                iconMin,
-                iconMax,
-                ToU32(new Vector4(0.05f, 0.05f, 0.07f, 0.9f), alpha),
-                iconRounding);
-
-            if (payload.IconId > 0)
-            {
-                var lookup = new GameIconLookup(payload.IconId, payload.IsHq, true, null);
-                var wrap = Service.TextureProvider.GetFromGameIcon(lookup).GetWrapOrEmpty();
-                if (!wrap.Handle.IsNull)
-                {
-                    drawList.AddImageRounded(
-                        wrap.Handle,
-                        iconMin,
-                        iconMax,
-                        Vector2.Zero,
-                        Vector2.One,
-                        ToU32(Vector4.One, alpha),
-                        iconRounding);
-                }
-            }
-
-            drawList.AddRect(
-                iconMin,
-                iconMax,
-                ToU32(borderBoostColor, alpha),
-                iconRounding,
-                ImDrawFlags.RoundCornersAll,
-                1.0f);
-
-            // 4. Fonts & right-aligned quantity
-            var font = ImGui.GetFont();
-            var baseFontSize = ImGui.GetFontSize();
-            var titleFontSize = baseFontSize * scale;
-            var subFontSize = baseFontSize * 0.86f * scale;
-
-            var iconRight = pos.X + pad + baseIconDim;
-            var textLeft = iconRight + 10f * scale;
-            var rightEdge = pMax.X - 10f * scale;
-
-            var showQty = card.Quantity > 1 || payload.Category == ToastCategory.Currency;
-            if (showQty)
-            {
-                var qtyText = payload.Category is ToastCategory.Currency or ToastCategory.Commendation
-                    ? $"+{card.Quantity:N0}"
-                    : $"×{card.Quantity:N0}";
-                var qtySize = MeasureText(qtyText, titleFontSize, baseFontSize);
-                var qtyPos = new Vector2(rightEdge - qtySize.X, pos.Y + (cardSize.Y - qtySize.Y) * 0.5f);
-
-                DrawShadowedText(
-                    drawList,
-                    font,
-                    titleFontSize,
-                    qtyPos,
-                    ToU32(new Vector4(0.98f, 0.96f, 0.88f, 1f), alpha),
-                    ToU32(new Vector4(0f, 0f, 0f, 0.85f), alpha),
-                    qtyText);
-
-                rightEdge = qtyPos.X - 8f * scale;
-            }
-
-            // 5. Clipped subtitle & title
-            var availWidth = MathF.Max(10f, rightEdge - textLeft);
-            var textClipMin = new Vector2(textLeft, pos.Y + 3f * scale);
-            var textClipMax = new Vector2(rightEdge, pMax.Y - 3f * scale);
-
-            var subText = TruncateText(payload.Subtitle, availWidth, subFontSize, baseFontSize);
-            var titleRaw = payload.IsHq ? $"{payload.Title} (HQ)" : payload.Title;
-            var titleText = TruncateText(titleRaw, availWidth, titleFontSize, baseFontSize);
-
-            var subHeight = MeasureText(subText, subFontSize, baseFontSize).Y;
-            var titleHeight = MeasureText(titleText, titleFontSize, baseFontSize).Y;
-            var totalTextHeight = subHeight + 2f * scale + titleHeight;
-            var textStartY = pos.Y + (cardSize.Y - totalTextHeight) * 0.5f;
-
-            drawList.PushClipRect(textClipMin, textClipMax, true);
-
-            DrawShadowedText(
-                drawList,
-                font,
-                subFontSize,
-                new Vector2(textLeft, textStartY),
-                ToU32(new Vector4(0.72f, 0.74f, 0.79f, 0.95f), alpha),
-                ToU32(new Vector4(0f, 0f, 0f, 0.75f), alpha),
-                subText);
-
-            DrawShadowedText(
-                drawList,
-                font,
-                titleFontSize,
-                new Vector2(textLeft, textStartY + subHeight + 2f * scale),
-                ToU32(titleColor, alpha),
-                ToU32(new Vector4(0f, 0f, 0f, 0.85f), alpha),
-                titleText);
-
-            drawList.PopClipRect();
-
-            // 6. 2D diagonal sheen sweep
-            if (card.SheenProgress is >= 0f and <= 1f)
-            {
-                drawList.PushClipRect(pos + Vector2.One, pMax - Vector2.One, true);
-
-                var bandWidth = 34f * scale;
-                var slant = 22f * scale;
-                var sweepRange = cardSize.X + bandWidth + slant * 2f;
-                var leadX = pos.X - bandWidth - slant + card.SheenProgress * sweepRange;
-                var sheenAlpha = 0.16f * MathF.Sin(card.SheenProgress * MathF.PI) * alpha;
-                var sheenCol = ToU32(Vector4.One, sheenAlpha);
-
-                drawList.AddQuadFilled(
-                    new Vector2(leadX + slant, pos.Y),
-                    new Vector2(leadX + slant + bandWidth, pos.Y),
-                    new Vector2(leadX + bandWidth, pMax.Y),
-                    new Vector2(leadX, pMax.Y),
-                    sheenCol);
-
-                drawList.PopClipRect();
-            }
+            var ctx = CreateDrawContext(card, pos, cardSize, scale);
+            DrawOuterGlow(in ctx, card);
+            DrawBackdrop(in ctx);
+            var iconRight = DrawIcon(in ctx, card.Payload);
+            DrawText(in ctx, card, iconRight);
+            DrawSheen(in ctx, card.SheenProgress);
         }
 
         ImGui.End();
         ImGui.PopStyleVar(2);
+    }
+
+    private static void HandleInteraction(
+        ToastInstance card,
+        Vector2 pos,
+        Vector2 cardSize,
+        bool isClickThrough,
+        bool rightClickDismiss)
+    {
+        if (isClickThrough)
+        {
+            card.IsHovered = false;
+            return;
+        }
+
+        ImGui.SetCursorScreenPos(pos);
+        ImGui.InvisibleButton("##hit", cardSize);
+        card.IsHovered = ImGui.IsItemHovered();
+
+        if (rightClickDismiss &&
+            ImGui.IsItemClicked(ImGuiMouseButton.Right) &&
+            card.Phase != ToastLifecyclePhase.Exiting)
+        {
+            card.Phase = ToastLifecyclePhase.Exiting;
+            card.PhaseElapsed = 0f;
+        }
+    }
+
+    private static CardDrawContext CreateDrawContext(ToastInstance card, Vector2 pos, Vector2 cardSize, float scale)
+    {
+        var titleColor = GetRarityColor(card.Payload.Rarity);
+        var accentColor = GetAccentColor(card.Payload, titleColor);
+        var pulseBoost = MathF.Sin(card.PulseTimer * MathF.PI);
+        var borderColor = Vector4.Lerp(accentColor, Vector4.One, pulseBoost * 0.45f);
+
+        return new CardDrawContext(
+            ImGui.GetWindowDrawList(),
+            pos,
+            pos + cardSize,
+            cardSize,
+            scale,
+            card.Opacity,
+            pulseBoost,
+            titleColor,
+            accentColor,
+            borderColor);
+    }
+
+    private static void DrawOuterGlow(in CardDrawContext ctx, ToastInstance card)
+    {
+        var hasStaticGlow = card.Payload.Rarity >= 2 || card.Payload.Category == ToastCategory.Commendation;
+        if (!hasStaticGlow && card.PulseTimer <= 0f)
+        {
+            return;
+        }
+
+        var glowAlpha = MathF.Max(hasStaticGlow ? 0.16f : 0f, ctx.PulseBoost * 0.28f);
+        if (glowAlpha <= 0.005f)
+        {
+            return;
+        }
+
+        var glowPad = new Vector2(8f * ctx.Scale, 8f * ctx.Scale);
+        var rounding = 8f * ctx.Scale;
+
+        ctx.DrawList.PushClipRect(ctx.Pos - glowPad, ctx.Max + glowPad, false);
+        ctx.DrawList.AddRect(
+            ctx.Pos - new Vector2(2f, 2f),
+            ctx.Max + new Vector2(2f, 2f),
+            ToU32(ctx.AccentColor, ctx.Alpha * glowAlpha),
+            rounding,
+            ImDrawFlags.RoundCornersAll,
+            2.5f * ctx.Scale);
+        ctx.DrawList.AddRect(
+            ctx.Pos - new Vector2(4f, 4f),
+            ctx.Max + new Vector2(4f, 4f),
+            ToU32(ctx.AccentColor, ctx.Alpha * glowAlpha * 0.45f),
+            rounding + 2f,
+            ImDrawFlags.RoundCornersAll,
+            3.5f * ctx.Scale);
+        ctx.DrawList.PopClipRect();
+    }
+
+    private static void DrawBackdrop(in CardDrawContext ctx)
+    {
+        var cardRounding = 6f * ctx.Scale;
+
+        ctx.DrawList.AddRectFilled(ctx.Pos, ctx.Max, ToU32(BackdropColor, ctx.Alpha), cardRounding);
+
+        ctx.DrawList.PushClipRect(ctx.Pos + Vector2.One, ctx.Max - Vector2.One, true);
+        var gradMax = new Vector2(ctx.Pos.X + ctx.Size.X * 0.55f, ctx.Max.Y - 1f);
+        var leftTint = ToU32(ctx.AccentColor, ctx.Alpha * (0.18f + ctx.PulseBoost * 0.12f));
+        var rightClear = ToU32(ctx.AccentColor, 0f);
+        ctx.DrawList.AddRectFilledMultiColor(
+            ctx.Pos + Vector2.One,
+            gradMax,
+            leftTint,
+            rightClear,
+            rightClear,
+            leftTint);
+        ctx.DrawList.PopClipRect();
+
+        ctx.DrawList.AddRect(
+            ctx.Pos,
+            ctx.Max,
+            ToU32(ctx.BorderColor, ctx.Alpha),
+            cardRounding,
+            ImDrawFlags.RoundCornersAll,
+            1.5f * ctx.Scale);
+    }
+
+    private static float DrawIcon(in CardDrawContext ctx, ToastPayload payload)
+    {
+        var pad = 6f * ctx.Scale;
+        var baseIconDim = MathF.Max(16f, ctx.Size.Y - pad * 2f);
+        var iconDim = baseIconDim * (1f + 0.07f * ctx.PulseBoost);
+        var iconCenter = new Vector2(ctx.Pos.X + pad + baseIconDim * 0.5f, ctx.Pos.Y + ctx.Size.Y * 0.5f);
+        var halfDim = new Vector2(iconDim * 0.5f, iconDim * 0.5f);
+        var iconMin = iconCenter - halfDim;
+        var iconMax = iconCenter + halfDim;
+        var iconRounding = 4f * ctx.Scale;
+
+        ctx.DrawList.AddRectFilled(iconMin, iconMax, ToU32(IconBackdropColor, ctx.Alpha), iconRounding);
+
+        if (payload.IconId > 0)
+        {
+            var lookup = new GameIconLookup(payload.IconId, payload.IsHq);
+            var wrap = Service.TextureProvider.GetFromGameIcon(lookup).GetWrapOrEmpty();
+            if (!wrap.Handle.IsNull)
+            {
+                ctx.DrawList.AddImageRounded(
+                    wrap.Handle,
+                    iconMin,
+                    iconMax,
+                    Vector2.Zero,
+                    Vector2.One,
+                    ToU32(Vector4.One, ctx.Alpha),
+                    iconRounding);
+            }
+        }
+
+        ctx.DrawList.AddRect(
+            iconMin,
+            iconMax,
+            ToU32(ctx.BorderColor, ctx.Alpha),
+            iconRounding,
+            ImDrawFlags.RoundCornersAll,
+            1.0f);
+
+        return ctx.Pos.X + pad + baseIconDim;
+    }
+
+    private static void DrawText(in CardDrawContext ctx, ToastInstance card, float iconRight)
+    {
+        var payload = card.Payload;
+        var font = ImGui.GetFont();
+        var baseFontSize = ImGui.GetFontSize();
+        var titleFontSize = baseFontSize * ctx.Scale;
+        var subFontSize = baseFontSize * 0.86f * ctx.Scale;
+
+        var textLeft = iconRight + 10f * ctx.Scale;
+        var rightEdge = ctx.Max.X - 10f * ctx.Scale;
+
+        if (card.Quantity > 1 || payload.Category == ToastCategory.Currency)
+        {
+            var qtyText = payload.Category is ToastCategory.Currency or ToastCategory.Commendation
+                ? $"+{card.Quantity:N0}"
+                : $"×{card.Quantity:N0}";
+            var qtySize = MeasureText(qtyText, titleFontSize, baseFontSize);
+            var qtyPos = new Vector2(rightEdge - qtySize.X, ctx.Pos.Y + (ctx.Size.Y - qtySize.Y) * 0.5f);
+
+            DrawShadowedText(
+                ctx.DrawList,
+                font,
+                titleFontSize,
+                qtyPos,
+                ToU32(QuantityColor, ctx.Alpha),
+                ToU32(ShadowStrongColor, ctx.Alpha),
+                qtyText);
+
+            rightEdge = qtyPos.X - 8f * ctx.Scale;
+        }
+
+        var availWidth = MathF.Max(10f, rightEdge - textLeft);
+        var subText = TruncateText(payload.Subtitle, availWidth, subFontSize, baseFontSize);
+        var titleRaw = payload.IsHq ? $"{payload.Title} (HQ)" : payload.Title;
+        var titleText = TruncateText(titleRaw, availWidth, titleFontSize, baseFontSize);
+
+        var subHeight = MeasureText(subText, subFontSize, baseFontSize).Y;
+        var titleHeight = MeasureText(titleText, titleFontSize, baseFontSize).Y;
+        var totalTextHeight = subHeight + 2f * ctx.Scale + titleHeight;
+        var textStartY = ctx.Pos.Y + (ctx.Size.Y - totalTextHeight) * 0.5f;
+
+        ctx.DrawList.PushClipRect(
+            new Vector2(textLeft, ctx.Pos.Y + 3f * ctx.Scale),
+            new Vector2(rightEdge, ctx.Max.Y - 3f * ctx.Scale),
+            true);
+
+        DrawShadowedText(
+            ctx.DrawList,
+            font,
+            subFontSize,
+            new Vector2(textLeft, textStartY),
+            ToU32(SubtitleColor, ctx.Alpha),
+            ToU32(ShadowSoftColor, ctx.Alpha),
+            subText);
+
+        DrawShadowedText(
+            ctx.DrawList,
+            font,
+            titleFontSize,
+            new Vector2(textLeft, textStartY + subHeight + 2f * ctx.Scale),
+            ToU32(ctx.TitleColor, ctx.Alpha),
+            ToU32(ShadowStrongColor, ctx.Alpha),
+            titleText);
+
+        ctx.DrawList.PopClipRect();
+    }
+
+    private static void DrawSheen(in CardDrawContext ctx, float sheenProgress)
+    {
+        if (sheenProgress is < 0f or > 1f)
+        {
+            return;
+        }
+
+        var bandWidth = 34f * ctx.Scale;
+        var slant = 22f * ctx.Scale;
+        var sweepRange = ctx.Size.X + bandWidth + slant * 2f;
+        var leadX = ctx.Pos.X - bandWidth - slant + sheenProgress * sweepRange;
+        var sheenAlpha = 0.16f * MathF.Sin(sheenProgress * MathF.PI) * ctx.Alpha;
+        var sheenCol = ToU32(Vector4.One, sheenAlpha);
+
+        ctx.DrawList.PushClipRect(ctx.Pos + Vector2.One, ctx.Max - Vector2.One, true);
+        ctx.DrawList.AddQuadFilled(
+            new Vector2(leadX + slant, ctx.Pos.Y),
+            new Vector2(leadX + slant + bandWidth, ctx.Pos.Y),
+            new Vector2(leadX + bandWidth, ctx.Max.Y),
+            new Vector2(leadX, ctx.Max.Y),
+            sheenCol);
+        ctx.DrawList.PopClipRect();
     }
 
     private static Vector4 GetRarityColor(byte rarity)
@@ -332,13 +378,13 @@ public static class ToastCardRenderer
         uint shadowColor,
         string text)
     {
-        drawList.AddText(font, fontSize, pos + Vector2.One, shadowColor, text, 0f);
-        drawList.AddText(font, fontSize, pos, color, text, 0f);
+        drawList.AddText(font, fontSize, pos + Vector2.One, shadowColor, text);
+        drawList.AddText(font, fontSize, pos, color, text);
     }
 
     private static uint ToU32(Vector4 color, float alphaMult)
     {
         return ImGui.ColorConvertFloat4ToU32(
-            new Vector4(color.X, color.Y, color.Z, Math.Clamp(color.W * alphaMult, 0f, 1f)));
+            color with { W = Math.Clamp(color.W * alphaMult, 0f, 1f) });
     }
 }

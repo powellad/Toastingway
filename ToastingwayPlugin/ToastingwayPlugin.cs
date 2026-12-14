@@ -4,6 +4,7 @@ using Dalamud.Game.Command;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
 
+using Toastingway.Managers;
 using Toastingway.Rendering;
 using Toastingway.Windows;
 
@@ -16,24 +17,41 @@ public sealed class ToastingwayPlugin : IDalamudPlugin
 
     public readonly WindowSystem WindowSystem = new("Toastingway");
 
-    private ConfigWindow ConfigWindow { get; init; }
+    private readonly Configuration configuration;
+    private readonly CardToastManager cardToastManager;
+    private readonly NotifierManager notifierManager;
+    private readonly ItemManager itemManager;
+    private readonly AnchorOverlayRenderer anchorOverlayRenderer;
+    private readonly ConfigWindow configWindow;
+    private readonly ISessionTracker[] sessionTrackers;
 
     public ToastingwayPlugin(IDalamudPluginInterface pluginInterface)
     {
         pluginInterface.Create<Service>();
 
-        Service.Configuration = pluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
-        Service.Configuration.NormalizeAndMigrate();
+        this.configuration = pluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
+        this.configuration.SetSaveHandler(pluginInterface.SavePluginConfig);
+        this.configuration.NormalizeAndMigrate();
 
-        Service.ItemManager = new ItemManager();
-        Service.CommendationTracker = new CommendationTracker();
-        Service.CardToastManager = new CardToastManager();
-        Service.AnchorOverlayRenderer = new AnchorOverlayRenderer();
-        Service.ToastFilterManager = new ToastFilterManager();
-        Service.NotifierManager = new NotifierManager();
+        var itemResolver = new LuminaItemInfoResolver();
+        var toastFilterManager = new ToastFilterManager(this.configuration);
+        this.cardToastManager = new CardToastManager(this.configuration);
+        this.notifierManager = new NotifierManager(this.configuration, toastFilterManager, this.cardToastManager, itemResolver);
+        this.itemManager = new ItemManager(
+            this.notifierManager.RequestShowToast,
+            itemResolver,
+            PlayerWorldState.IsPlayerInWorld,
+            msg => Service.PluginLog.Debug(msg));
+        var commendationTracker = new CommendationTracker(
+            this.notifierManager.RequestShowToast,
+            PlayerWorldState.IsPlayerInWorld,
+            () => Service.PlayerState.PlayerCommendations);
+        this.anchorOverlayRenderer = new AnchorOverlayRenderer(this.configuration, this.notifierManager);
 
-        this.ConfigWindow = new ConfigWindow();
-        this.WindowSystem.AddWindow(this.ConfigWindow);
+        this.sessionTrackers = [this.itemManager, commendationTracker];
+
+        this.configWindow = new ConfigWindow(this.configuration, this.notifierManager, this.anchorOverlayRenderer);
+        this.WindowSystem.AddWindow(this.configWindow);
 
         Service.CommandManager.AddHandler(
             CommandName,
@@ -46,20 +64,23 @@ public sealed class ToastingwayPlugin : IDalamudPlugin
         Service.PluginInterface.UiBuilder.OpenConfigUi += this.ToggleConfigUi;
         Service.PluginInterface.UiBuilder.OpenMainUi += this.ToggleConfigUi;
 
-        Service.GameInventory.InventoryChanged += Service.ItemManager.OnInventoryChanged;
-        Service.Framework.Update += Service.ItemManager.OnFrameworkUpdate;
-        Service.Framework.Update += Service.CommendationTracker.OnFrameworkUpdate;
-        Service.ClientState.Login += Service.ItemManager.OnLogin;
-        Service.ClientState.Login += Service.CommendationTracker.OnLogin;
-        Service.ClientState.Logout += Service.ItemManager.OnLogout;
-        Service.ClientState.Logout += Service.CommendationTracker.OnLogout;
+        Service.GameInventory.InventoryChanged += this.itemManager.OnInventoryChanged;
+
+        foreach (var tracker in this.sessionTrackers)
+        {
+            Service.Framework.Update += tracker.OnFrameworkUpdate;
+            Service.ClientState.Login += tracker.OnLogin;
+            Service.ClientState.Logout += tracker.OnLogout;
+        }
 
         if (Service.ClientState.IsLoggedIn)
         {
             Service.Framework.RunOnFrameworkThread(() =>
             {
-                Service.ItemManager.InitializeIfLoggedIn();
-                Service.CommendationTracker.InitializeIfLoggedIn();
+                foreach (var tracker in this.sessionTrackers)
+                {
+                    tracker.InitializeIfLoggedIn();
+                }
             });
         }
     }
@@ -67,7 +88,7 @@ public sealed class ToastingwayPlugin : IDalamudPlugin
     public void Dispose()
     {
         this.WindowSystem.RemoveAllWindows();
-        this.ConfigWindow.Dispose();
+        this.configWindow.Dispose();
 
         Service.CommandManager.RemoveHandler(CommandName);
 
@@ -75,13 +96,14 @@ public sealed class ToastingwayPlugin : IDalamudPlugin
         Service.PluginInterface.UiBuilder.OpenConfigUi -= this.ToggleConfigUi;
         Service.PluginInterface.UiBuilder.OpenMainUi -= this.ToggleConfigUi;
 
-        Service.GameInventory.InventoryChanged -= Service.ItemManager.OnInventoryChanged;
-        Service.Framework.Update -= Service.ItemManager.OnFrameworkUpdate;
-        Service.Framework.Update -= Service.CommendationTracker.OnFrameworkUpdate;
-        Service.ClientState.Login -= Service.ItemManager.OnLogin;
-        Service.ClientState.Login -= Service.CommendationTracker.OnLogin;
-        Service.ClientState.Logout -= Service.ItemManager.OnLogout;
-        Service.ClientState.Logout -= Service.CommendationTracker.OnLogout;
+        Service.GameInventory.InventoryChanged -= this.itemManager.OnInventoryChanged;
+
+        foreach (var tracker in this.sessionTrackers)
+        {
+            Service.Framework.Update -= tracker.OnFrameworkUpdate;
+            Service.ClientState.Login -= tracker.OnLogin;
+            Service.ClientState.Logout -= tracker.OnLogout;
+        }
     }
 
     private void OnCommand(string command, string args)
@@ -89,26 +111,18 @@ public sealed class ToastingwayPlugin : IDalamudPlugin
         var subcommand = args.Trim().ToLowerInvariant();
         switch (subcommand)
         {
-            case "":
-            case "config":
-                this.ToggleConfigUi();
-                break;
-
             case "anchor":
-            case "anchors":
-            case "unlock":
-                Service.AnchorOverlayRenderer.IsUnlocked = !Service.AnchorOverlayRenderer.IsUnlocked;
+                this.anchorOverlayRenderer.IsUnlocked = !this.anchorOverlayRenderer.IsUnlocked;
                 break;
 
             case "test":
-                Service.NotifierManager.SpawnTestToasts();
+                this.notifierManager.SpawnTestToasts();
                 break;
 
             case "resetanchor":
-            case "resetanchors":
-                Service.Configuration.Anchor.Position = new Vector2(-1f, -1f);
-                Service.Configuration.Save();
-                Service.AnchorOverlayRenderer.RequestPositionSync();
+                this.configuration.Anchor.Position = new Vector2(-1f, -1f);
+                this.configuration.Save();
+                this.anchorOverlayRenderer.RequestPositionSync();
                 break;
 
             default:
@@ -120,9 +134,9 @@ public sealed class ToastingwayPlugin : IDalamudPlugin
     private void DrawUi()
     {
         this.WindowSystem.Draw();
-        Service.CardToastManager.Draw();
-        Service.AnchorOverlayRenderer.Draw();
+        this.cardToastManager.Draw();
+        this.anchorOverlayRenderer.Draw();
     }
 
-    public void ToggleConfigUi() => this.ConfigWindow.Toggle();
+    public void ToggleConfigUi() => this.configWindow.Toggle();
 }

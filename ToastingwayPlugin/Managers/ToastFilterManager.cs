@@ -1,11 +1,11 @@
 using Toastingway.Models;
 
-namespace Toastingway;
+namespace Toastingway.Managers;
 
-public sealed class ToastFilterManager
+public sealed class ToastFilterManager(Configuration configuration)
 {
     public bool ShouldAllow(ToastPayload payload)
     {
-        return Service.Configuration.IsCategoryEnabled(payload.Category);
+        return configuration.IsCategoryEnabled(payload.Category);
     }
 }

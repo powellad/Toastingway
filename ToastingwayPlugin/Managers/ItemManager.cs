@@ -1,17 +1,26 @@
-using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.Inventory.InventoryEventArgTypes;
 using Dalamud.Plugin.Services;
-
-using Lumina.Excel.Sheets;
 
 using Toastingway.Enums;
 using Toastingway.Extensions;
 using Toastingway.Models;
 
-namespace Toastingway;
+namespace Toastingway.Managers;
 
-public class ItemManager
+public sealed class ItemManager : ISessionTracker
 {
+    internal readonly record struct ItemSnapshot(
+        uint BaseItemId,
+        int Quantity,
+        bool IsHq = false,
+        bool IsCollectable = false)
+    {
+        public bool HasValidItem => this.BaseItemId != 0 && this.Quantity > 0;
+
+        public static ItemSnapshot From(GameInventoryItem item) =>
+            new(item.BaseItemId, item.Quantity, item.IsHq, item.IsCollectable);
+    }
+
     private readonly record struct GainKey(
         ToastCategory Category,
         uint BaseItemId,
@@ -23,20 +32,38 @@ public class ItemManager
         bool IsHq,
         bool IsCollectable);
 
-    private const float SettleWindowSeconds = 0.15f;
-    private const float LoginWarmupDuration = 2.0f;
+    internal const float SettleWindowSeconds = 0.15f;
+    internal const float LoginWarmupDuration = 2.0f;
+
+    private readonly Action<ToastPayload> emitToast;
+    private readonly IItemInfoResolver itemResolver;
+    private readonly Func<bool> isPlayerInWorld;
+    private readonly Action<string>? logDebug;
 
     private readonly Dictionary<GainKey, long> pendingGains = [];
     private readonly Dictionary<ItemIdentityKey, long> pendingRemovals = [];
-    private readonly Dictionary<GainKey, uint> representativeItemIds = [];
 
     private bool hasPendingEvents;
     private float flushCountdownSeconds;
     private float loginWarmupSeconds = LoginWarmupDuration;
 
+    public ItemManager(
+        Action<ToastPayload> emitToast,
+        IItemInfoResolver itemResolver,
+        Func<bool> isPlayerInWorld,
+        Action<string>? logDebug = null)
+    {
+        this.emitToast = emitToast;
+        this.itemResolver = itemResolver;
+        this.isPlayerInWorld = isPlayerInWorld;
+        this.logDebug = logDebug;
+    }
+
+    private bool CanAcceptEvents => this.isPlayerInWorld() && this.loginWarmupSeconds <= 0f;
+
     public void OnInventoryChanged(IReadOnlyCollection<InventoryEventArgs> events)
     {
-        if (!IsPlayerInWorld() || this.loginWarmupSeconds > 0f)
+        if (!this.CanAcceptEvents)
         {
             return;
         }
@@ -45,116 +72,129 @@ public class ItemManager
         {
             switch (ev)
             {
-                case InventoryComplexEventArgs complex:
-                    if (complex.SourceInventory.IsOwnedOrStorage())
-                    {
-                        continue;
-                    }
-
-                    if (complex.TargetInventory.GetActiveToastCategory() is { } moveCat &&
-                        !complex.Item.IsEmpty &&
-                        complex.Item.BaseItemId != 0 &&
-                        complex.Item.Quantity > 0)
-                    {
-                        this.RecordGain(moveCat, complex.Item, complex.Item.Quantity);
-                    }
-
+                case InventoryComplexEventArgs { Item.IsEmpty: false } complex:
+                    this.ProcessMove(complex.SourceInventory, complex.TargetInventory, ItemSnapshot.From(complex.Item));
                     break;
 
-                case InventoryItemAddedArgs added:
-                    if (added.Inventory.GetActiveToastCategory() is { } addCat &&
-                        !added.Item.IsEmpty &&
-                        added.Item.BaseItemId != 0 &&
-                        added.Item.Quantity > 0)
-                    {
-                        this.RecordGain(addCat, added.Item, added.Item.Quantity);
-                    }
-
+                case InventoryItemAddedArgs { Item.IsEmpty: false } added:
+                    this.ProcessAdded(added.Inventory, ItemSnapshot.From(added.Item));
                     break;
 
                 case InventoryItemRemovedArgs removed:
-                    if (removed.Inventory.IsOwnedOrStorage() &&
-                        removed.Item.BaseItemId != 0 &&
-                        removed.Item.Quantity > 0)
-                    {
-                        this.RecordRemoval(removed.Item, removed.Item.Quantity);
-                    }
-
+                    this.ProcessRemoved(removed.Inventory, ItemSnapshot.From(removed.Item));
                     break;
 
                 case InventoryItemChangedArgs changed:
-                {
-                    var oldItem = changed.OldItemState;
-                    var newItem = changed.Item;
-
-                    if (oldItem.BaseItemId == newItem.BaseItemId)
-                    {
-                        var diff = newItem.Quantity - oldItem.Quantity;
-                        if (diff > 0 &&
-                            changed.Inventory.GetActiveToastCategory() is { } chgCat &&
-                            newItem.BaseItemId != 0)
-                        {
-                            this.RecordGain(chgCat, newItem, diff);
-                        }
-                        else if (diff < 0 &&
-                                 changed.Inventory.IsOwnedOrStorage() &&
-                                 oldItem.BaseItemId != 0)
-                        {
-                            this.RecordRemoval(oldItem, -diff);
-                        }
-                    }
-                    else
-                    {
-                        if (oldItem.BaseItemId != 0 &&
-                            oldItem.Quantity > 0 &&
-                            changed.Inventory.IsOwnedOrStorage())
-                        {
-                            this.RecordRemoval(oldItem, oldItem.Quantity);
-                        }
-
-                        if (newItem.BaseItemId != 0 &&
-                            newItem.Quantity > 0 &&
-                            changed.Inventory.GetActiveToastCategory() is { } swapCat)
-                        {
-                            this.RecordGain(swapCat, newItem, newItem.Quantity);
-                        }
-                    }
-
+                    this.ProcessChanged(
+                        changed.Inventory,
+                        ItemSnapshot.From(changed.OldItemState),
+                        ItemSnapshot.From(changed.Item));
                     break;
-                }
             }
         }
     }
 
-    public void OnLogin()
+    internal void ProcessMove(GameInventoryType sourceInventory, GameInventoryType targetInventory, ItemSnapshot item)
     {
-        this.ClearPending();
-        this.loginWarmupSeconds = LoginWarmupDuration;
-    }
-
-    public void OnLogout(int type, int code)
-    {
-        this.ClearPending();
-        this.loginWarmupSeconds = LoginWarmupDuration;
-    }
-
-    public void InitializeIfLoggedIn()
-    {
-        this.ClearPending();
-        this.loginWarmupSeconds = IsPlayerInWorld() ? 0f : LoginWarmupDuration;
-    }
-
-    public void OnFrameworkUpdate(IFramework framework)
-    {
-        if (!IsPlayerInWorld())
+        if (!this.CanAcceptEvents || sourceInventory.IsOwnedOrStorage())
         {
             return;
         }
 
-        var dt = (float)framework.UpdateDelta.TotalSeconds;
+        if (targetInventory.GetActiveToastCategory() is { } category && item.HasValidItem)
+        {
+            this.RecordGain(category, item, item.Quantity);
+        }
+    }
+
+    internal void ProcessAdded(GameInventoryType inventory, ItemSnapshot item)
+    {
+        if (!this.CanAcceptEvents)
+        {
+            return;
+        }
+
+        if (inventory.GetActiveToastCategory() is { } category && item.HasValidItem)
+        {
+            this.RecordGain(category, item, item.Quantity);
+        }
+    }
+
+    internal void ProcessRemoved(GameInventoryType inventory, ItemSnapshot item)
+    {
+        if (!this.CanAcceptEvents)
+        {
+            return;
+        }
+
+        if (inventory.IsOwnedOrStorage() && item.HasValidItem)
+        {
+            this.RecordRemoval(item, item.Quantity);
+        }
+    }
+
+    internal void ProcessChanged(GameInventoryType inventory, ItemSnapshot oldItem, ItemSnapshot newItem)
+    {
+        if (!this.CanAcceptEvents)
+        {
+            return;
+        }
+
+        if (oldItem.BaseItemId == newItem.BaseItemId)
+        {
+            var diff = newItem.Quantity - oldItem.Quantity;
+            if (diff > 0 &&
+                inventory.GetActiveToastCategory() is { } category &&
+                newItem.BaseItemId != 0)
+            {
+                this.RecordGain(category, newItem, diff);
+            }
+            else if (diff < 0 &&
+                     inventory.IsOwnedOrStorage() &&
+                     oldItem.BaseItemId != 0)
+            {
+                this.RecordRemoval(oldItem, -diff);
+            }
+        }
+        else
+        {
+            if (oldItem.HasValidItem && inventory.IsOwnedOrStorage())
+            {
+                this.RecordRemoval(oldItem, oldItem.Quantity);
+            }
+
+            if (newItem.HasValidItem && inventory.GetActiveToastCategory() is { } category)
+            {
+                this.RecordGain(category, newItem, newItem.Quantity);
+            }
+        }
+    }
+
+    public void OnLogin() => this.Reset();
+
+    public void OnLogout(int type, int code) => this.Reset();
+
+    public void InitializeIfLoggedIn()
+    {
+        this.ClearPending();
+        this.loginWarmupSeconds = this.isPlayerInWorld() ? 0f : LoginWarmupDuration;
+    }
+
+    public void OnFrameworkUpdate(IFramework framework)
+    {
+        this.Update((float)framework.UpdateDelta.TotalSeconds);
+    }
+
+    internal void Update(float deltaSeconds)
+    {
+        if (!this.isPlayerInWorld())
+        {
+            return;
+        }
+
         if (this.loginWarmupSeconds > 0f)
         {
-            this.loginWarmupSeconds = MathF.Max(0f, this.loginWarmupSeconds - dt);
+            this.loginWarmupSeconds = MathF.Max(0f, this.loginWarmupSeconds - deltaSeconds);
             return;
         }
 
@@ -163,7 +203,7 @@ public class ItemManager
             return;
         }
 
-        this.flushCountdownSeconds -= dt;
+        this.flushCountdownSeconds -= deltaSeconds;
         if (this.flushCountdownSeconds > 0f)
         {
             return;
@@ -174,8 +214,6 @@ public class ItemManager
 
     private void FlushPending()
     {
-        var itemSheet = Service.DataManager.GetExcelSheet<Item>();
-
         foreach (var (gainKey, gainedQty) in this.pendingGains)
         {
             var idKey = new ItemIdentityKey(gainKey.BaseItemId, gainKey.IsHq, gainKey.IsCollectable);
@@ -192,17 +230,15 @@ public class ItemManager
                 continue;
             }
 
-            if (!itemSheet.TryGetRow(gainKey.BaseItemId, out var excelItem))
+            if (!this.itemResolver.TryResolve(gainKey.BaseItemId, out var excelItem))
             {
-                Service.PluginLog.Debug($"Couldn't find Lumina item row for base item {gainKey.BaseItemId}.");
+                this.logDebug?.Invoke($"Couldn't find Lumina item row for base item {gainKey.BaseItemId}.");
                 continue;
             }
 
-            var title = excelItem.Name.ExtractText();
-            if (string.IsNullOrWhiteSpace(title))
-            {
-                title = $"Item #{gainKey.BaseItemId}";
-            }
+            var title = string.IsNullOrWhiteSpace(excelItem.Name)
+                ? $"Item #{gainKey.BaseItemId}"
+                : excelItem.Name;
 
             var subtitle = gainKey.Category switch
             {
@@ -215,27 +251,27 @@ public class ItemManager
                         : "Item Received",
             };
 
-            var repItemId = this.representativeItemIds.GetValueOrDefault(gainKey, gainKey.BaseItemId);
             var clampedQty = (uint)Math.Min(netGain, uint.MaxValue);
-            var payload = new ToastPayload(
-                gainKey.Category,
-                repItemId,
-                gainKey.BaseItemId,
-                excelItem.Icon,
-                title,
-                subtitle,
-                clampedQty,
-                gainKey.IsHq,
-                gainKey.IsCollectable,
-                excelItem.Rarity);
+            var payload = new ToastPayload
+            {
+                Category = gainKey.Category,
+                BaseItemId = gainKey.BaseItemId,
+                IconId = excelItem.IconId,
+                Title = title,
+                Subtitle = subtitle,
+                Quantity = clampedQty,
+                IsHq = gainKey.IsHq,
+                IsCollectable = gainKey.IsCollectable,
+                Rarity = excelItem.Rarity,
+            };
 
-            Service.NotifierManager.RequestShowToast(payload);
+            this.emitToast(payload);
         }
 
         this.ClearPending();
     }
 
-    private void RecordGain(ToastCategory category, GameInventoryItem item, int quantity)
+    private void RecordGain(ToastCategory category, ItemSnapshot item, int quantity)
     {
         if (quantity <= 0)
         {
@@ -244,11 +280,10 @@ public class ItemManager
 
         var key = new GainKey(category, item.BaseItemId, item.IsHq, item.IsCollectable);
         this.pendingGains[key] = this.pendingGains.GetValueOrDefault(key) + quantity;
-        this.representativeItemIds.TryAdd(key, item.ItemId);
         this.MarkPending();
     }
 
-    private void RecordRemoval(GameInventoryItem item, int quantity)
+    private void RecordRemoval(ItemSnapshot item, int quantity)
     {
         if (quantity <= 0)
         {
@@ -269,21 +304,17 @@ public class ItemManager
         }
     }
 
+    private void Reset()
+    {
+        this.ClearPending();
+        this.loginWarmupSeconds = LoginWarmupDuration;
+    }
+
     private void ClearPending()
     {
         this.pendingGains.Clear();
         this.pendingRemovals.Clear();
-        this.representativeItemIds.Clear();
         this.hasPendingEvents = false;
         this.flushCountdownSeconds = 0f;
-    }
-
-    private static bool IsPlayerInWorld()
-    {
-        return Service.ClientState.IsLoggedIn &&
-               Service.PlayerState.IsLoaded &&
-               !Service.Condition[ConditionFlag.BetweenAreas] &&
-               !Service.Condition[ConditionFlag.BetweenAreas51] &&
-               !Service.Condition[ConditionFlag.LoggingOut];
     }
 }
